@@ -329,7 +329,8 @@ numerics).
   `--max-num-batched-tokens 512`), and the vision encoder with its dummy
   image adds 1.9. Qwen3.6-35B-A3B, with the same u4/f16 weight layout, ends
   2.4 above its weights text-only and 0.4 more with vision. The plugin cannot
-  avoid the copy; `--language-model-only` and a smaller
+  avoid the copy (openvinotoolkit/openvino#38379 asks for a property that
+  skips it; open, no response); `--language-model-only` and a smaller
   `--max-num-batched-tokens` are the levers.
 - The warmup must run the real maximum prefill. PA models run one prefill of
   `max_num_batched_tokens` and one decode on the null block 0, against a
