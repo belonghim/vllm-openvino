@@ -634,7 +634,12 @@ decode. Where the time goes, so tuning effort is not spent in the wrong place:
   latency 13.7 ms (1 request) / 19.8 ms (8) vs step time 13.9 / 20.1 ms;
   `infer` is ~95% of the step, input preparation 0.1 ms, sampling 0.5-1.1 ms.
   The same IR as a plain stateful model decodes in 13.3-14.5 ms, so the
-  PagedAttention transformation costs nothing.
+  PagedAttention transformation costs nothing. At 32-128 concurrent greedy
+  requests the EngineCore's wall time per step matches the runner's step time
+  within 1-2 ms, and `infer` is 97-98% of the step on Qwen3-1.7B and
+  LFM2.5-8B-A1B (c128: 230-290 / 430-460 ms steps, sampling 4 / 5-6 ms).
+  Only Qwen2.5-Coder-0.5B at c128 spends 7% outside `infer` (sampling
+  6-7.5 ms of 88-97 ms, half of it the `argmax` over 128 x 152k logits).
 - **Infer calls pass `share_outputs=True`.** The Python `InferRequest.infer`
   copies every output by default, and the runner reads outputs through
   `get_tensor` anyway: 128 x 152k logits took 25 ms to copy. Skipping the copy
