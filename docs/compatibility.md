@@ -640,7 +640,11 @@ decode. Where the time goes, so tuning effort is not spent in the wrong place:
   `get_tensor` anyway: 128 x 152k logits took 25 ms to copy. Skipping the copy
   raised 128-concurrent decode on Qwen3-1.7B from 442-443 to 475-476 tok/s and
   on Qwen3.5-0.8B (248k vocabulary) from 221 to 236-239, and 32-concurrent by
-  1-2.5%, with unchanged output (alternating runs).
+  1-2.5%, with unchanged output (alternating runs). Cache tensors are bound
+  with `set_tensor` only when the worker swaps them (warmup, then the real
+  pool), as GenAI binds them at allocation, instead of in every step's input
+  dict (0.4 ms for 80 inputs): Qwen2.5-Coder-0.5B single-stream 66-70 -> 70-71
+  tok/s, LFM2.5-350M within noise.
 - **Decode is memory-bandwidth bound** at ~27-32 GB/s for dense and MoE alike
   (weight bytes per token over step time: Qwen3-1.7B 1.18 GB in 36 ms,
   LFM2.5-8B-A1B 1.0 GB in 34 ms, Gemma-4 26B-A4B 2.4 GB in 90 ms), against a

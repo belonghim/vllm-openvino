@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 # ruff: noqa: SIM117
+import operator
 import os
 import re
 import time
@@ -477,6 +478,7 @@ class OpenVINOCausalLM(nn.Module):
         compile_s = time.perf_counter() - compile_start
         self.ov_compiled = ov_compiled
         self.ov_request = ov_compiled.create_infer_request()
+        self._bound_caches: list[ov.Tensor] = []
         self._input_builder: OpenVINOInputBuilder | None = None
         self.ov_mtp_compiled = None
         self.mtp_request = None
@@ -850,6 +852,31 @@ class OpenVINOCausalLM(nn.Module):
 
         return inputs_embeds_2d
 
+    def _bind_caches(
+        self,
+        kv_caches: list[tuple[ov.Tensor, ov.Tensor]],
+        ssm_caches: list[ov.Tensor] | None = None,
+        conv_caches: list[ov.Tensor] | None = None,
+    ) -> None:
+        """Set the cache tensors on the infer request when they change (the
+        worker swaps a throwaway cache in for the warmup), as OpenVINO GenAI
+        binds them once at allocation. Feeding them in every step's input
+        dict re-binds each one: 0.4 ms per step for 80 inputs."""
+        tensors = [tensor for pair in kv_caches for tensor in pair]
+        tensors += conv_caches or []
+        tensors += ssm_caches or []
+        if (len(tensors) == len(self._bound_caches)
+                and all(map(operator.is_, tensors, self._bound_caches))):
+            return
+        names = [name for i in range(len(kv_caches))
+                 for name in (f"key_cache.{i}", f"value_cache.{i}")]
+        names += [f"conv_state_table.{i}" for i in range(len(conv_caches or []))]
+        names += [f"{self.ssm_state_table}{i}"
+                  for i in range(len(ssm_caches or []))]
+        for name, tensor in zip(names, tensors):
+            self.ov_request.set_tensor(name, tensor)
+        self._bound_caches = tensors
+
     def _get_input_builder(self) -> OpenVINOInputBuilder:
         if self._input_builder is None:
             self._input_builder = (HybridPAInputBuilder(self)
@@ -1028,9 +1055,7 @@ class PAInputBuilder(OpenVINOInputBuilder):
         named["block_indices_begins"] = attn_metadata.block_indices_begins
         named["max_context_len"] = self._resolve_max_context_len(attn_metadata)
         named["sampled_tokens_indices"] = attn_metadata.sampled_token_indices
-        for i, (key_cache, value_cache) in enumerate(kv_caches):
-            named[f"key_cache.{i}"] = key_cache
-            named[f"value_cache.{i}"] = value_cache
+        model._bind_caches(kv_caches)
         return named
 
     def _resolve_max_context_len(
@@ -1143,14 +1168,7 @@ class HybridPAInputBuilder(OpenVINOInputBuilder):
             else:
                 inputs[model._position_input_name] = positions
 
-        for i, (key_cache, value_cache) in enumerate(kv_caches):
-            inputs[f"key_cache.{i}"] = key_cache
-            inputs[f"value_cache.{i}"] = value_cache
-        for i, conv_cache in enumerate(conv_caches or []):
-            inputs[f"conv_state_table.{i}"] = conv_cache
-        for i, ssm_cache in enumerate(ssm_caches or []):
-            inputs[f"{model.ssm_state_table}{i}"] = ssm_cache
-
+        model._bind_caches(kv_caches, ssm_caches, conv_caches)
         return inputs
 
 
