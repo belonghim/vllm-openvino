@@ -73,18 +73,18 @@ Measured on a Ryzen 9 7900 (no AMX) with an 8-CPU quota and int4 IRs; details in
 
 The KV pool is one fixed mapping whose pages become resident as blocks are used, so RSS climbs toward `baseline + pool` and plateaus; size the container for the sum. Prefix caching (on by default) retains freed blocks, so unique prompts eventually touch the whole pool.
 
-With `VLLM_OPENVINO_KVCACHE_SPACE=0` the pool fills the memory ceiling (cgroup limit, else MemAvailable) minus the EngineCore's anonymous RSS after a full-size warmup, the APIServer (1.5 GiB text, 2.75 GiB vision) and 2.2 GiB headroom. Memory-mapped weights are not counted because the kernel can reclaim them without slowing decode. Measured EngineCore baselines (`max-model-len 4096`):
+With `VLLM_OPENVINO_KVCACHE_SPACE=0` the pool fills the memory ceiling (cgroup limit, else MemAvailable) minus the EngineCore's anonymous RSS after a full-size warmup, the APIServer (1.5 GiB text, 2.75 GiB vision) and 2.2 GiB headroom. Memory-mapped weights are not counted because the kernel can reclaim them without slowing decode. The CPU plugin still copies most weights into anonymous memory when it compiles, so the baseline is close to the weight size. Measured baselines (`max-model-len 4096`, default `--max-num-batched-tokens`, swap off):
 
-| Model | EngineCore anon RSS | APIServer |
-|---|---|---|
-| Qwen3-1.7B-int4 | weights + 2.5 GiB | 0.84 GiB |
-| gemma-4-E2B-int4 | weights + 2.6 GiB | 2.5 GiB (vision) |
-| LFM2.5-8B-A1B-int4 | weights + 3.5 GiB | 0.87 GiB |
-| Phi-3.5-mini-int4 | weights + 3.0 GiB | 0.55 GiB |
-| Qwen3.6-35B-A3B-int4 | weights + 3.6 GiB | 2.1 GiB (vision) |
-| gemma-4-26B-A4B-int4 | weights + 7.2 GiB | 2.7 GiB (vision) |
+| Model | Weights | EngineCore anon RSS | APIServer |
+|---|---|---|---|
+| Qwen3-1.7B-int4 | 1.11 GiB | 1.87 GiB | 0.82 GiB |
+| gemma-4-E2B-int4 | 4.03 GiB | 3.83 GiB | 2.65 GiB (vision) |
+| LFM2.5-8B-A1B-int4 | 4.23 GiB | 5.97 GiB | 0.81 GiB |
+| Phi-3.5-mini-int4 | 1.94 GiB | 3.22 GiB | 0.54 GiB |
+| Qwen3.6-35B-A3B-int4 | 18.07 GiB | 20.92 GiB (20.50 text-only) | 2.05 GiB (vision) |
+| gemma-4-26B-A4B-int4 | 14.25 GiB | 19.79 GiB (17.94 text-only) | 2.72 GiB (vision) |
 
-gemma-4-26B-A4B needs a 32 GiB container (7.25 GB pool) and does not start in 24 GiB. Set an explicit `VLLM_OPENVINO_KVCACHE_SPACE` to cap the pool; it is only reduced when it does not fit. For text-only serving of a multimodal checkpoint, `--language-model-only` skips the vision encoder and frees its budget for KV. Hybrid-PA models also reserve conv/SSM state slots per request; on large hybrid models lower `--max-num-seqs` (Qwen3.6-35B-A3B: 64 MiB per slot).
+gemma-4-26B-A4B with vision needs a 32 GiB container (7.26 GiB pool). With `--language-model-only` it runs in 24 GiB: a 2.36 GiB pool (19.7k tokens) filled completely without OOM, decoding 5-7% slower than at 32 GiB because the mapped weights are squeezed out. Set an explicit `VLLM_OPENVINO_KVCACHE_SPACE` to cap the pool; it is only reduced when it does not fit. For text-only serving of a multimodal checkpoint, `--language-model-only` skips the vision encoder and frees its budget for KV. Hybrid-PA models also reserve conv/SSM state slots per request; on large hybrid models lower `--max-num-seqs` (Qwen3.6-35B-A3B: 64 MiB per slot).
 
 ### CPU placement
 

@@ -317,7 +317,20 @@ numerics).
     33.5 GB, 19.8 GB anonymous); evicting them did not slow decode;
   - APIServer overhead is 1.5 GiB for text models and 2.75 GiB with a vision
     encoder (measured 0.55-0.87 GiB text, 2.1-2.7 GiB vision);
-  - an explicit value is only reduced when it does not fit, with a warning.
+  - an explicit value is only reduced when it does not fit, with a warning;
+  - swapped-out anonymous pages (`VmSwap`) count toward the baseline. podman
+    allows swap up to twice `--memory` by default, and host memory pressure
+    during startup swapped out 6 GiB of Qwen3.6-35B-A3B (RssAnon 14.6 instead
+    of 20.5 GiB), which would have sized the pool 6 GiB too large.
+- Where the baseline goes (gemma-4-26B-A4B, GiB, swap off): compile leaves
+  15.3 anonymous for 13.0 of language-model weights (the CPU plugin copies the
+  u4 weights; every measured model except gemma-4-E2B ends above its weight
+  size), the 2048-token warmup prefill adds 2.6 (1.8 at
+  `--max-num-batched-tokens 512`), and the vision encoder with its dummy
+  image adds 1.9. Qwen3.6-35B-A3B, with the same u4/f16 weight layout, ends
+  2.4 above its weights text-only and 0.4 more with vision. The plugin cannot
+  avoid the copy; `--language-model-only` and a smaller
+  `--max-num-batched-tokens` are the levers.
 - The warmup must run the real maximum prefill. PA models run one prefill of
   `max_num_batched_tokens` and one decode on the null block 0, against a
   throwaway cache, inside `determine_available_memory` before the post-load

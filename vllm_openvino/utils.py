@@ -164,8 +164,14 @@ def get_process_anon_rss_bytes() -> int:
     VmRSS also counts the memory-mapped model weights, which the kernel
     reclaims under pressure and re-faults from disk; sizing a buffer against
     VmRSS would treat those pages as committed. RssAnon excludes them.
+    Swapped-out anonymous pages (VmSwap) are added back: they fault in again
+    on use, and host memory pressure at startup can swap gigabytes out
+    (Qwen3.6-35B-A3B read 14.6 instead of 20.5 GiB).
     """
-    return _read_field('/proc/self/status', 'RssAnon:', 1024)
+    anon = _read_field('/proc/self/status', 'RssAnon:', 1024)
+    if anon:
+        anon += _read_field('/proc/self/status', 'VmSwap:', 1024, warn=False)
+    return anon
 
 
 def get_cgroup_memory_usage_bytes() -> int:
