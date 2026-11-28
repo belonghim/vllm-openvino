@@ -715,7 +715,7 @@ class OpenVINOCausalLM(nn.Module):
         weights = np.stack([
             (1 - dh) * (1 - dw), (1 - dh) * dw, dh * (1 - dw), dh * dw,
         ]).reshape(4, -1, 1).astype(np.float32)
-        self.vision_pos_request.infer([indices])
+        self.vision_pos_request.infer([indices], share_outputs=True)
         corners = self.vision_pos_request.get_output_tensor(0).data
         pos = (corners * weights).sum(axis=0)  # [h*w, hidden]
         m = self._spatial_merge_size
@@ -743,9 +743,10 @@ class OpenVINOCausalLM(nn.Module):
             pixel_values_np = pixel_values_np.squeeze(0)
 
         if image_pos_np is not None:
-            self.vision_emb_request.infer([pixel_values_np, image_pos_np])
+            self.vision_emb_request.infer([pixel_values_np, image_pos_np],
+                                         share_outputs=True)
         else:
-            self.vision_emb_request.infer([pixel_values_np])
+            self.vision_emb_request.infer([pixel_values_np], share_outputs=True)
         vision_embeds = self.vision_emb_request.get_output_tensor(0)
         vision_embeds_2d = vision_embeds.data.reshape(-1, vision_embeds.shape[-1])
         if self.vision_pos_request is not None and image_grid_thw is not None:
@@ -767,7 +768,7 @@ class OpenVINOCausalLM(nn.Module):
                 "hidden_states": vision_embeds_2d,
                 "attention_mask": self._merger_attn_mask,
                 "rotary_pos_emb": rotary_pos_emb,
-            })
+            }, share_outputs=True)
             vision_embeds = self.vision_merger_request.get_output_tensor(0)
             vision_embeds_2d = vision_embeds.data.reshape(
                 -1, vision_embeds.shape[-1])
@@ -791,7 +792,7 @@ class OpenVINOCausalLM(nn.Module):
                 "window_index": _crop_window_index(h, w, self._crop_window),
                 "merge_index": _crop_merge_index(
                     h, w, self._crop_window, self._crop_merge),
-            })
+            }, share_outputs=True)
             out = self.vision_emb_request.get_output_tensor(0)
             outputs.append(out.data.reshape(-1, out.shape[-1]).copy())
         return np.concatenate(outputs)
@@ -807,7 +808,7 @@ class OpenVINOCausalLM(nn.Module):
                      input_ids_np.dtype)
         inputs_embeds_2d = self._text_emb_cache.get(cache_key)
         if inputs_embeds_2d is None:
-            self.text_emb_request.infer([input_ids_np])
+            self.text_emb_request.infer([input_ids_np], share_outputs=True)
             inputs_embeds = self.text_emb_request.get_output_tensor(0)
             inputs_embeds_2d = inputs_embeds.data.reshape(
                 -1, inputs_embeds.shape[-1])
@@ -881,7 +882,9 @@ class OpenVINOCausalLM(nn.Module):
             token_type_ids=token_type_ids,
         )
         infer_start = time.perf_counter()
-        self.ov_request.infer(inputs)
+        # Outputs are read through get_tensor; the default share_outputs=False
+        # would also copy every output (128 x 152k logits: 25 ms per step).
+        self.ov_request.infer(inputs, share_outputs=True)
         self.last_infer_s = time.perf_counter() - infer_start
         if self.mtp_request is not None:
             self.last_hidden_states = self.ov_request.get_tensor(
@@ -1012,7 +1015,8 @@ class PAInputBuilder(OpenVINOInputBuilder):
             # [num_tokens, 1, num_layers, hidden]. hidden is 0 on Gemma-4
             # 26B-A4B, so the token count must be explicit in the reshape.
             model.per_layer_emb_request.infer(
-                [model._as_numpy_no_copy(input_ids).reshape(1, -1)])
+                [model._as_numpy_no_copy(input_ids).reshape(1, -1)],
+                share_outputs=True)
             ple = model.per_layer_emb_request.get_output_tensor(0).data
             named["per_layer_inputs"] = ple.reshape(
                 num_tokens, 1, ple.shape[2], ple.shape[3])

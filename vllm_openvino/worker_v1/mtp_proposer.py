@@ -167,7 +167,7 @@ class MtpProposer:
             "sampled_tokens_indices": (ends - 1).astype(np.int64),
             "key_cache.0": kv_cache[0],
             "value_cache.0": kv_cache[1],
-        })
+        }, share_outputs=True)
         logits = request.get_tensor("logits").data
         mtp_hidden = request.get_tensor("last_hidden_state").data
         return (logits.reshape(len(num_new), -1),
