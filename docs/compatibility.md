@@ -820,9 +820,15 @@ each; they agreed within 5%.
   prompt tokens land on position 0 and batched requests share one position.
   Output still reads well because only 6 of 24 layers are attention, but
   greedy tokens drift from the SDPA reference (an 869-token prompt diverged at
-  token 4 at a 1.24-logit margin). openvinotoolkit/openvino#39652 fixes the
-  transformation on master, after 2026.5.1. The loader rejects an IR that
-  declares `position_ids` but has no consumer for it after the transformation;
+  token 4 at a 1.24-logit margin). openvinotoolkit/openvino#39652 (master,
+  in 2027.0 nightlies, not 2026.5.1) rewires positions that go
+  `Range -> Reshape [1,1,-1] -> Broadcast -> Unsqueeze -> Convert -> MatMul`
+  in the rotary embedding. An export of Qwen3.5-0.8B with optimum-intel
+  f9f04d3 and Transformers 5.15.1 adds the past length and slices in between
+  (`Range -> Add -> Reshape -> Broadcast -> Slice -> Unsqueeze`), so on
+  `2027.0.0.dev20261127` its `position_ids` stayed unused. The loader rejects
+  an IR that declares `position_ids` but has no consumer for it after the
+  transformation;
   every other local IR, LFM2.5/LFM3 and the MTP heads included, has one.
   NoPE models (Nemotron-H) declare no `position_ids`, and the transformation
   adds an unused one, so they pass. Multimodal exports

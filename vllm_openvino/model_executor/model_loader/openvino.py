@@ -97,8 +97,9 @@ def apply_paged_attention_transformation(model: ov.Model, model_type: str) -> No
         raise ValueError(
             "The model does not use its position_ids input after the "
             "PagedAttention transformation, so rotary positions would be "
-            "wrong. Qwen3.5 text-only exports hit this until OpenVINO ships "
-            "openvino#39652; export the multimodal model instead.")
+            "wrong. Qwen3.5 text-only exports hit this (openvino#39652 does "
+            "not match current optimum-intel exports); export the multimodal "
+            "model instead.")
     if model_type == HYBRID_MAMBA:
         logger.info(
             "Hybrid model: applied PagedAttention transformation "
