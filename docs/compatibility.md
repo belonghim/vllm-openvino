@@ -4,7 +4,9 @@
 
 - vLLM `0.34.0`
 - OpenVINO `>= 2026.4.1`; the image pins nightly `2026.5.0.dev20261030`, which
-  has the MoE prefill fix (#39086) and reads IRs exported with 2026.5 (LFM3)
+  has the MoE prefill fix (#39086) and reads IRs exported with 2026.5 (LFM3).
+  `2026.5.1rc3` and nightly `2027.0.0.dev20261127` passed the smoke test with
+  every output hash unchanged and throughput within 4% of the pinned nightly
 - Linux x86-64 with AVX2 or newer
 - OpenVINO IR model; HuggingFace source models are not loaded directly
 - Tensor and pipeline parallelism are unsupported; multi-socket scaling is poor
@@ -719,15 +721,17 @@ decode. Where the time goes, so tuning effort is not spent in the wrong place:
   `NUM_STREAMS=AUTO` fragments threads across streams vLLM never runs
   concurrently (one blocking `infer` per step): `NUM_STREAMS=1` was 3.56x
   faster at concurrency 8 on Qwen3-1.7B and 2.4-2.7x on Hybrid-PA models.
-- **Concurrency scaling** (decode-heavy, 256 output tokens, aggregate tok/s):
+- **Concurrency scaling** (decode-heavy, 256 output tokens, streaming,
+  aggregate tok/s over one wave; nightly `2026.5.0.dev20261030`, two runs
+  within 2%):
 
   | N | 1 | 4 | 16 | 32 | 64 | 128 |
   |---|---|---|---|---|---|---|
-  | Qwen3-1.7B-int4 | 29 | 101 | 327 | 469 | 508 | 532 |
-  | Qwen2.5-Coder-0.5B-int4 | 86 | 236 | 757 | 1125 | 1228 | 1340 |
-  | LFM2.5-8B-A1B-int4 (MoE) | 32 | 59 | 121 | 157 | 228 | 296 |
+  | Qwen3-1.7B-int4 | 29 | 110 | 358 | 506 | 548 | 580 |
+  | Qwen2.5-Coder-0.5B-int4 | 89 | 307 | 938 | 1303 | 1539 | 1722 |
+  | LFM2.5-8B-A1B-int4 (MoE) | 32 | 59 | 119 | 177 | 254 | 329 |
 
-  Dense models scale almost linearly to N=8-16 and gain only 5-15% from 32 to
+  Dense models scale almost linearly to N=8-16 and gain 15-32% from 32 to
   128. MoE scales worse because a larger batch reads more experts. With 4
   CPUs Qwen3-1.7B matches 8 CPUs up to N=4 but flattens at 318 tok/s.
 - **Multi-socket** (2-socket Xeon E5-2670 v3, 12 cores per socket,

@@ -65,7 +65,7 @@ TORCH_COMPILE_DISABLE=1 OMP_WAIT_POLICY=PASSIVE vllm serve --model /models/<mode
 Measured on a Ryzen 9 7900 (no AMX) with an 8-CPU quota and int4 IRs; details in `docs/compatibility.md` ("Performance Profile").
 
 - **Single-stream decode is memory-bandwidth bound** and needs only about 4 CPUs. int4 IRs are the fastest format because they read the fewest bytes.
-- **Batch serving is compute bound.** Dense models scale almost linearly to 8-16 concurrent requests and gain little past 32 (Qwen3-1.7B: 29 tok/s at 1, 327 at 16, 532 at 128). Give batch serving more CPUs; MoE models scale worse.
+- **Batch serving is compute bound.** Dense models scale almost linearly to 8-16 concurrent requests and gain 15-30% more from 32 to 128 (Qwen3-1.7B: 29 tok/s at 1, 358 at 16, 506 at 32, 580 at 128). Give batch serving more CPUs; MoE models scale worse.
 - **Prefill is compute bound** (Qwen3-1.7B ~840 tok/s at 1k tokens, 403 at 17.5k) and 2.2x slower on AVX2-only CPUs, where single-stream decode is unchanged.
 - Other OpenVINO CPU properties were best at their defaults, apart from the opt-in dynamic quantization group size. Keep the KV cache at `u8`: it is the fastest and stayed within 0.007-0.016 nats of `bf16`.
 
