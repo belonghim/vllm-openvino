@@ -84,7 +84,7 @@ Tracked upstream:
   `num_blocks` straight into config materialization; #69706 drops
   `pcp_world_size` from the KV cache managers. The plugin uses none of them
   and still reports bytes from `determine_available_memory()`. On main
-  `6beda2a3a` (needs `torchvision==0.29.2`) the smoke test passed on both
+  `baf1dbedb` (needs `torchvision==0.29.2`) the smoke test passed on both
   frontends with every output hash unchanged and throughput within 3% of
   0.34.0.
 - [#53558](https://github.com/vllm-project/vllm/pull/53558) (in 0.33.0) lets a
