@@ -814,6 +814,53 @@ each; they agreed within 5%.
   as blocks are used, so its peak reflects the pool touched by the run, not a
   floor. vLLM CPU's figure includes its 4 GiB KV space.
 
+### OpenVINO's torch.compile integration for vLLM
+
+openvinotoolkit/openvino#36346 (master `67f7f12`, newer than nightly
+`2027.0.0.dev20261127`, in no release) adds a `vllm.general_plugins` entry
+point to the `openvino` wheel that compiles the forward of vLLM's CPU model
+runner with `torch.compile(backend="openvino")`. vLLM loads the HuggingFace
+checkpoint and keeps scheduling, the KV pool and sampling; OpenVINO runs the
+graph with PagedAttention. It is the opposite route to this plugin, which
+serves an exported IR on its own platform and runner. It is documented for
+`vllm-cpu` 0.25-0.28 and needs `VLLM_USE_LAYERNAME=0`, `--block-size 32` and
+`--compilation-config '{"mode": "STOCK_TORCH_COMPILE", "backend": "openvino",
+"custom_ops": ["none"]}'`.
+
+Measured with the wheel from that commit's CI on `vllm-cpu` 0.28.0
+(`OV_INFERENCE_NUM_THREADS=8`) against the plugin at `947afaf`: `--cpus=8`,
+4 GiB of KV space on both, same client (chat completions, greedy, 128 tokens,
+streaming; c8 and c32 are aggregate tok/s over one wave; prefill is the TTFT
+of a 2.1k-token prompt), each measured twice on a loaded host (load 9-16):
+
+| Qwen3-1.7B | c1 | c8 | c32 | prefill TTFT | anon memory after the run | ready |
+|---|---|---|---|---|---|---|
+| #36346, bf16 checkpoint | 8.2-8.5 | 49-50 | 134-139 | 7.8 s | 21.0 GiB | 48 s |
+| plugin, fp16 IR | 9.2-9.7 | 70-72 | 221-237 | 3.9-4.0 s | 6.4 GiB | 42 s |
+| plugin, int4 IR | 22.7-23.7 | 161 | 379-387 | 3.2-3.3 s | 3.8 GiB | 39 s |
+
+- At the same weight precision the plugin was 1.1x faster single-stream, 1.4x
+  at 8 and 1.7x at 32 concurrent requests, and 2x on prefill. Its README
+  says that without AMX-BF16 (this host) it computes and caches KV in f32.
+- It did not fit `--memory=16g`: the worker reached the limit and swapped
+  7.4 GiB (throughput was the same), so its row is from `--memory=32g`,
+  where anon memory was 9.9 GiB idle and 21.0 GiB after the run (cgroup peak
+  24.7 GiB).
+- Its greedy text was identical sequentially and in both waves (4 of 4
+  prompts). The plugin's changed at near-ties when batched (2 of 4 on fp16,
+  0 of 4 on int4). Two of the four fp16 texts matched the integration's.
+- It takes no IR. Quantized weights need an NNCF-compressed torch checkpoint
+  (`load_format="nncf_hooks"`), and its README sends speculative decoding,
+  grammars and `logprobs` to vLLM's Python sampler. Qwen3.5-0.8B (hybrid, text
+  only) ran at 14.0 tok/s single-stream.
+- It did not run on the plugin's vLLM: on `vllm/vllm-openai-cpu` 0.33.0 the
+  worker died at model load (`munmap_chunk(): invalid pointer`, with and
+  without the tcmalloc preload), and `vllm-cpu` 0.34.0 from PyPI stops
+  earlier because x86 requires `triton-cpu`.
+
+The plugin stays the route for IR and int4 models. Re-measure when the
+integration is released or supports the current vLLM.
+
 ## Known Limitations
 
 - Models without SDPA ops are not supported.
