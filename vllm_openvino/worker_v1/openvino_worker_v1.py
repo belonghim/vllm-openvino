@@ -36,7 +36,7 @@ import vllm_openvino.envs as envs
 from vllm_openvino.worker_v1.openvino_model_runner_v1 import (
     OpenVINOModelRunnerV1, num_state_slots)
 from vllm_openvino.kv_cache import OpenVINOCacheEngine, str_to_ov_type
-from vllm_openvino.platform import find_model_ir_path
+from vllm_openvino.platform import KV_BLOCK_SIZE, find_model_ir_path
 from vllm_openvino.utils import (
     canonical_vllm_cache_dtype,
     format_memory_size,
@@ -171,6 +171,19 @@ class OpenVINOWorkerV1(WorkerBase):
 
         model = self.model_runner.get_model()
         compiled_model = model.ov_request.get_compiled_model()
+
+        # OpenVINO 2027.0 reports the block size its PagedAttention kernels
+        # use; block tables built for another size address the wrong tokens
+        # without an error. Older versions do not report it.
+        runtime_model = compiled_model.get_runtime_model()
+        if runtime_model.has_rt_info("paged_attention_block_size"):
+            ov_block_size = runtime_model.get_rt_info(
+                "paged_attention_block_size").astype(int)
+            if ov_block_size != KV_BLOCK_SIZE:
+                raise RuntimeError(
+                    f"OpenVINO PagedAttention uses {ov_block_size}-token "
+                    f"blocks; this plugin builds block tables for "
+                    f"{KV_BLOCK_SIZE}.")
 
         ssm_shapes = getattr(model, "ssm_state_shapes", {})
         self.ssm_cache_config = [shape for shape, dtype in ssm_shapes.get("ssm", [])]

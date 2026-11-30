@@ -280,6 +280,11 @@ numerics).
 
 - Only the OpenVINO CPU device is supported. KV block size is `32`. Hybrid-PA with prefix
   caching uses a larger scheduler block (a multiple of the KV block size).
+  OpenVINO 2027.0 reports the size its kernels use as
+  `paged_attention_block_size` on the runtime model
+  (openvinotoolkit/openvino#37928; `32` on nightly `2027.0.0.dev20261127`),
+  and the worker refuses to start if it is not `32`. The pinned nightly does
+  not report it.
 - `VLLM_OPENVINO_CPU_THREADS_NUM=0` uses the cgroup CPU quota when it is
   tighter than the visible cores and also caps the Torch/OMP pools unless
   `OMP_NUM_THREADS` is set. An explicit value takes precedence. On an
