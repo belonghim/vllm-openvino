@@ -882,7 +882,9 @@ integration is released or supports the current vLLM.
   in the rotary embedding. An export of Qwen3.5-0.8B with optimum-intel
   f9f04d3 and Transformers 5.15.1 adds the past length and slices in between
   (`Range -> Add -> Reshape -> Broadcast -> Slice -> Unsqueeze`), so on
-  `2027.0.0.dev20261127` its `position_ids` stayed unused. The loader rejects
+  `2027.0.0.dev20261127` its `position_ids` stayed unused (reported on
+  openvinotoolkit/openvino#38748, which was closed as fixed by #39652; no
+  response). The loader rejects
   an IR that declares `position_ids` but has no consumer for it after the
   transformation;
   every other local IR, LFM2.5/LFM3 and the MTP heads included, has one.
