@@ -3,10 +3,11 @@
 ## Requirements
 
 - vLLM `0.34.0`
-- OpenVINO `>= 2026.4.1`; the image pins nightly `2026.5.0.dev20261030`, which
-  has the MoE prefill fix (#39086) and reads IRs exported with 2026.5 (LFM3).
-  `2026.5.1rc3` and nightly `2027.0.0.dev20261127` passed the smoke test with
-  every output hash unchanged and throughput within 4% of the pinned nightly
+- OpenVINO `>= 2026.4.1`; the image pins `2026.5.0`, which has the MoE
+  prefill fix (#39086) and reads IRs exported with 2026.5 (LFM3). It passed
+  the smoke test with every output hash unchanged from nightly
+  `2026.5.0.dev20261030` and throughput within 4%, as did `2026.5.1rc3` and
+  nightly `2027.0.0.dev20261127`
 - Linux x86-64 with AVX2 or newer
 - OpenVINO IR model; HuggingFace source models are not loaded directly
 - Tensor and pipeline parallelism are unsupported; multi-socket scaling is poor
@@ -283,8 +284,8 @@ numerics).
   OpenVINO 2027.0 reports the size its kernels use as
   `paged_attention_block_size` on the runtime model
   (openvinotoolkit/openvino#37928; `32` on nightly `2027.0.0.dev20261127`),
-  and the worker refuses to start if it is not `32`. The pinned nightly does
-  not report it.
+  and the worker refuses to start if it is not `32`. 2026.5.0 does not
+  report it.
 - `VLLM_OPENVINO_CPU_THREADS_NUM=0` uses the cgroup CPU quota when it is
   tighter than the visible cores and also caps the Torch/OMP pools unless
   `OMP_NUM_THREADS` is set. An explicit value takes precedence. On an
@@ -625,7 +626,7 @@ projections and read K/V from the target's last full-attention and last
 sliding-window layers. OpenVINO GenAI 2026.4 runs it only in its stateful
 SDPA pipeline at batch 1, on a target exported with extra outputs
 (`mtp_last_hidden_state`, `mtp_{full,sliding}_attention_{key,value}`).
-openvinotoolkit/openvino#38519 (in the image's nightly, as
+openvinotoolkit/openvino#38519 (in 2026.5, as
 `paged_attention_transformation(..., is_draft_model=True)`) turns the
 drafter's SDPA into PagedAttention, and openvino.genai#4686 (open) builds
 continuous-batching Gemma-4 MTP on it. The export is still missing:
@@ -898,8 +899,8 @@ integration is released or supports the current vLLM.
 - On OpenVINO 2026.4.x, MoE prefill is slow on CPUs without AMX
   (LFM2.5-8B-A1B ~108 tok/s, Qwen3.6-35B-A3B ~74 tok/s) because the CPU plugin
   batches routed rows per expert into a GEMM only on bf16+AMX.
-  openvinotoolkit/openvino#39086 fixes it in 2026.5; the image's nightly has
-  it.
+  openvinotoolkit/openvino#39086 fixes it in 2026.5: LFM2.5-8B-A1B prefills a
+  2.3k-token prompt at 480-510 tok/s on 2026.5.0 at 8 CPUs.
 - `VLLM_USE_RUST_FRONTEND=1` replaces the Python API server with `vllm-rs`
   over the same engine boundary, so the plugin is unchanged; the smoke test
   passes on every path at the same throughput, and image (Qwen3.5, Gemma-4)

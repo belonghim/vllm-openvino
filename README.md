@@ -127,7 +127,7 @@ The serving path is chosen from the IR. Both need `ScaledDotProductAttention` op
 - `thinking_token_budget` (needs `--reasoning-parser`)
 - Gemma 3 and Gemma 4, text and image
 - Qwen3.5/3.6 text and image, LFM2.5 (Hybrid-PA)
-- LFM3 (Hybrid-PA): needs OpenVINO 2026.5 (the image's nightly). It ships `repetition_penalty: 1.1`, which disables n-gram drafts; send `"repetition_penalty": 1.0` to use them
+- LFM3 (Hybrid-PA): needs OpenVINO 2026.5 (the image's version). It ships `repetition_penalty: 1.1`, which disables n-gram drafts; send `"repetition_penalty": 1.0` to use them
 - MiniCPM-V 4.7 text and image (Hybrid-PA); needs vLLM >= 0.32.0 and Transformers >= 5.18.0
 - Nemotron-H (Hybrid-PA, Mamba2): export with optimum-intel >= 0ee909b and without `--trust-remote-code`
 - `VLLM_USE_RUST_FRONTEND=1`, with the differences below

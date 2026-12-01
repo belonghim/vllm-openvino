@@ -82,13 +82,12 @@ Update every place that names a version:
 
 ## OpenVINO Upgrades
 
-The image pins OpenVINO nightly `2026.5.0.dev20261030` from
-`storage.openvinotoolkit.org/simple/wheels/nightly` for the MoE prefill fix
-(#39086) and 2026.5-exported IRs (LFM3). Move to the 2026.5 release once it
-ships and drop the nightly index. When upgrading, re-check LFM2.5-8B-A1B
-prefill TTFT. Keep a copy of the pinned nightly wheel
-(`pip download --no-deps openvino==<version>` with the nightly index): the
-image cannot be rebuilt once the index drops it.
+The image pins OpenVINO `2026.5.0` from PyPI for the MoE prefill fix (#39086)
+and 2026.5-exported IRs (LFM3). When upgrading, re-check LFM2.5-8B-A1B prefill
+TTFT (480-510 tok/s for a 2.3k-token prompt at 8 CPUs on 2026.5.0). If a fix
+requires pinning a nightly from `storage.openvinotoolkit.org/simple/wheels/nightly`,
+keep a copy of the wheel (`pip download --no-deps openvino==<version>` with the
+nightly index): the image cannot be rebuilt once the index drops it.
 
 ## Validation
 
