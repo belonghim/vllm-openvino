@@ -92,6 +92,17 @@ Tracked upstream:
   hash unchanged and decoded at 0.34.0's speed when alternated on the same
   host; it drops `MambaSpec.state_alignment` (#65510), which the plugin does
   not use.
+- [#71224](https://github.com/vllm-project/vllm/pull/71224) (draft) hands out
+  equal slabs instead of equal blocks: `KVCacheConfig.num_blocks` counts
+  slabs, and a group holds `blocks_per_slab` blocks per slab. The plugin's
+  layers form one uniform full-attention group, which keeps
+  `blocks_per_slab=1`, and `AttentionSpec.page_size_padded` still sets the
+  page, so block counts are unchanged. It also makes
+  `new_block_ids_to_zero` a tuple of per-group lists. The worker's zeroing
+  then breaks Hybrid-PA with block checkpoints (8 KV blocks per scheduler
+  block): numpy fails to broadcast, or when exactly 8 blocks are new it
+  silently zeroes the wrong ones. Flatten the single group's list when the PR
+  lands.
 - [#53558](https://github.com/vllm-project/vllm/pull/53558) (in 0.33.0) lets a
   platform supply a `KVCacheConfigBuilder`. The plugin keeps the default:
   Hybrid-PA exposes only attention specs and allocates conv/SSM state itself.
