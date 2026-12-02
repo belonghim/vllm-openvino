@@ -87,7 +87,11 @@ Tracked upstream:
   and still reports bytes from `determine_available_memory()`. On main
   `baf1dbedb` (needs `torchvision==0.29.2`) the smoke test passed on both
   frontends with every output hash unchanged and throughput within 3% of
-  0.34.0.
+  0.34.0. Main `e1b888134` (0.35.0rc1.dev76, after `v0.35.0rc0`, same
+  `torchvision==0.29.2` pin) also passed on both frontends with every output
+  hash unchanged and decoded at 0.34.0's speed when alternated on the same
+  host; it drops `MambaSpec.state_alignment` (#65510), which the plugin does
+  not use.
 - [#53558](https://github.com/vllm-project/vllm/pull/53558) (in 0.33.0) lets a
   platform supply a `KVCacheConfigBuilder`. The plugin keeps the default:
   Hybrid-PA exposes only attention specs and allocates conv/SSM state itself.
@@ -906,7 +910,9 @@ integration is released or supports the current vLLM.
   passes on every path at the same throughput, and image (Qwen3.5, Gemma-4)
   and JSON-schema requests give the same answers. Two differences:
   - `validate_request` is called only by the Python frontend, so
-    `prompt_logprobs` fails with HTTP 500 instead of 400.
+    `prompt_logprobs` fails with HTTP 500 instead of 400. On main since
+    [#69865](https://github.com/vllm-project/vllm/pull/69865) (expected in
+    0.35) the request succeeds with `"prompt_logprobs": [null]` instead.
     [#67623](https://github.com/vllm-project/vllm/pull/67623) (open) runs the
     check in the engine core; with it both frontends return 400.
   - The Rust frontend has no multimodal spec for MiniCPM-V 4.7: image
