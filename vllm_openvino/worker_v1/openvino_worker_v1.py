@@ -366,6 +366,9 @@ class OpenVINOWorkerV1(WorkerBase):
                 pooler_output=None,
             )
         new_block_ids_to_zero = scheduler_output.new_block_ids_to_zero
+        if new_block_ids_to_zero and not isinstance(new_block_ids_to_zero[0], int):
+            # vLLM #71224 sends one list per KV cache group; the plugin has one.
+            new_block_ids_to_zero = [b for ids in new_block_ids_to_zero for b in ids]
         if new_block_ids_to_zero and self.kv_cache:
             num_blocks = self.kv_cache[0][0].shape[0]
             ratio = self._kv_blocks_per_block
