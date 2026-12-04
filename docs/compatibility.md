@@ -427,6 +427,31 @@ cached images and concurrent requests:
   (t, h, w) in rows 1-3, computed by vLLM's `Qwen3VLForConditionalGeneration`;
   decode positions are `index + rope_delta`.
 
+### MiniCPM5
+
+MiniCPM5-1B is a `LlamaForCausalLM` stateful export and runs on the PA path
+with no model-specific code. Greedy tokens matched OpenVINO GenAI 2026.5.0 on
+the same IR for 2-96 tokens on four prompts (thinking on and off, English and
+Korean), so wrong answers without thinking (17*23 = 159) are the model's.
+
+- Its template opens `<think>` only when `enable_thinking` is set; unset, the
+  model decides, and the `qwen3` reasoning parser then returns direct answers
+  and tool calls as reasoning. With `--default-chat-template-kwargs
+  '{"enable_thinking": true}'` reasoning, streaming, `thinking_token_budget`,
+  `minicpm5` tool calls (auto, streamed, `required`, named, parallel, tool
+  result turns) and `json_schema` output worked; requests can still send
+  `enable_thinking: false`. Under greedy decoding the model can loop: a
+  parallel tool call thought past 2048 tokens and an unbounded JSON array
+  never closed. With OpenBMB's sampling (`temperature 0.9, top_p 0.95`) or
+  `maxItems`, both finished.
+- The Rust frontend has no `minicpm5` tool parser (0.34.0 and main
+  `85be8bbf5`); reasoning, budgets and JSON schema work there.
+- 8 CPUs, 256-token greedy completions on a loaded host (load 9-15): 47 /
+  164 / 284 / 513 / 707 tok/s aggregate at 1 / 4 / 8 / 16 / 32 requests.
+  N-gram (k=4) took a code rename from 41 to 114 tok/s single-stream and 146
+  to 368 at 4 concurrent, with the same output; free text was unchanged in
+  speed (43 -> 45).
+
 ## Sampler
 
 `sampler.py` follows vLLM 0.32's V1 `Sampler` and its builtin `min_p`,

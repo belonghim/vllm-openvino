@@ -81,6 +81,7 @@ With `VLLM_OPENVINO_KVCACHE_SPACE=0` the pool fills the memory ceiling (cgroup l
 | gemma-4-E2B-int4 | 4.03 GiB | 3.83 GiB | 2.65 GiB (vision) |
 | LFM2.5-8B-A1B-int4 | 4.23 GiB | 5.97 GiB | 0.81 GiB |
 | Phi-3.5-mini-int4 | 1.94 GiB | 3.22 GiB | 0.54 GiB |
+| MiniCPM5-1B-int4 | 0.70 GiB | 1.12 GiB | 0.79 GiB |
 | Qwen3.6-35B-A3B-int4 | 18.07 GiB | 20.92 GiB (20.50 text-only) | 2.05 GiB (vision) |
 | gemma-4-26B-A4B-int4 | 14.25 GiB | 19.79 GiB (17.94 text-only) | 2.72 GiB (vision) |
 
@@ -128,7 +129,7 @@ The serving path is chosen from the IR. Both need `ScaledDotProductAttention` op
 - Gemma 3 and Gemma 4, text and image
 - Qwen3.5/3.6 text and image, LFM2.5 (Hybrid-PA)
 - LFM3 (Hybrid-PA): needs OpenVINO 2026.5 (the image's version). It ships `repetition_penalty: 1.1`, which disables n-gram drafts; send `"repetition_penalty": 1.0` to use them
-- MiniCPM5 (PagedAttention; Llama architecture, no model-specific code)
+- MiniCPM5 (PagedAttention; Llama architecture, no model-specific code): serve with `--reasoning-parser qwen3 --tool-call-parser minicpm5 --enable-auto-tool-choice --default-chat-template-kwargs '{"enable_thinking": true}'`. Without an `enable_thinking` default the model may skip `<think>`, and the `qwen3` parser then returns the whole answer, tool calls included, as reasoning
 - Nemotron-H (Hybrid-PA, Mamba2): export with optimum-intel >= 0ee909b and without `--trust-remote-code`
 - `VLLM_USE_RUST_FRONTEND=1`, with the differences below
 
@@ -136,6 +137,7 @@ The serving path is chosen from the IR. Both need `ScaledDotProductAttention` op
 
 - LoRA, pin memory, and tensor/pipeline parallelism are not supported.
 - `prompt_logprobs` (and `echo` with `logprobs`) is rejected with HTTP 400 because logits are computed only at sampled positions (HTTP 500 under `VLLM_USE_RUST_FRONTEND=1`). Output-token `logprobs` work.
+- With `VLLM_USE_RUST_FRONTEND=1`, MiniCPM5 tool calling is unavailable: the Rust frontend has no `minicpm5` tool parser and fails to start with `--tool-call-parser minicpm5`.
 - Custom logits processors (`--logits-processors`) fail at startup; only vLLM's builtin `min_p`, `logit_bias` and `min_tokens` are applied.
 - vLLM V1 engine only. Models without `ScaledDotProductAttention` ops are rejected; re-export them with SDPA.
 - Qwen3.5 text-only exports (`openvino_model.xml`) are rejected: PagedAttention gives them wrong rotary positions, and openvinotoolkit/openvino#39652 does not match exports from current optimum-intel. Use the multimodal export (`openvino_language_model.xml`, also with `--language-model-only`).
