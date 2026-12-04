@@ -6,36 +6,42 @@
     "total_ms": 56149,
     "total_tokens": 1280,
     "avg_tps": 22.8,
-    "output_sha": "4059f7fd621f9875"
+    "output_sha": "4059f7fd621f9875",
+    "logprobs_sha": "078ef94561a97685"
   },
   "gemma-4-E2B-it-int4-ov": {
     "total_ms": 55695,
     "total_tokens": 1106,
     "avg_tps": 19.86,
-    "output_sha": "57f4572417471f94"
+    "output_sha": "57f4572417471f94",
+    "logprobs_sha": "4f131fb6de2f39a2"
   },
   "LFM3-1.7B-int4-ov": {
     "total_ms": 49813,
     "total_tokens": 1280,
     "avg_tps": 25.7,
-    "output_sha": "6ebe1722f5060176"
+    "output_sha": "6ebe1722f5060176",
+    "logprobs_sha": "5f6af10394dccc3f"
   },
   "Qwen3.5-0.8B-int4-ov": {
     "total_ms": 23618,
     "total_tokens": 912,
     "avg_tps": 38.61,
-    "output_sha": "2a1221eecc4decbf"
+    "output_sha": "2a1221eecc4decbf",
+    "logprobs_sha": "bdda0f3a4f56c9e0"
   },
   "Qwen3.5-0.8B-int4-ov (--no-enable-prefix-caching --speculative-config={\"method\":\"mtp\",\"num_speculative_tokens\":2})": {
     "total_ms": 20051,
     "total_tokens": 974,
     "avg_tps": 48.58,
-    "output_sha": "d552c058b4ac519a"
+    "output_sha": "d552c058b4ac519a",
+    "logprobs_sha": "cd59c6f6f9187679"
   },
   "Qwen2.5-Coder-0.5B-Instruct-int4-ov": {
     "total_ms": 13280,
     "total_tokens": 883,
     "avg_tps": 66.49,
-    "output_sha": "f7989884cc273e19"
+    "output_sha": "f7989884cc273e19",
+    "logprobs_sha": "d514f539fb189d2c"
   }
 }

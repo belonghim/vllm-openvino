@@ -101,10 +101,12 @@ nightly index): the image cannot be rebuilt once the index drops it.
    `check-logic.py` (the runner's model-free logic against brute-force
    references) in the image, then starts each serving path (PagedAttention,
    Hybrid-PA with block checkpoints, Hybrid-PA with prefix caching off and
-   MTP drafts) and checks greedy sequential throughput and an output hash
-   against the baseline and a concurrent burst. `OUTPUT CHANGED` is expected
-   after an OpenVINO, vLLM or IR change (review the text, then
-   `--update-baseline`); with none of those it is a correctness regression.
+   MTP drafts) and checks greedy sequential throughput, an output hash and an
+   output-token logprobs hash against the baseline, a concurrent burst, and
+   a concurrent batch mixing logprob and plain requests. `OUTPUT CHANGED` or
+   `LOGPROBS CHANGED` is expected after an OpenVINO, vLLM or IR change (review
+   the text, then `--update-baseline`); with none of those it is a
+   correctness regression.
    It then forces preemption with a small pool and checks
    that every resumed request completes, and runs a same-step prefix hit next
    to MTP drafts on Hybrid-PA. Set `IMAGE=<candidate-image>` to run

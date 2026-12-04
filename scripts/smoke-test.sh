@@ -2,7 +2,8 @@
 # smoke-test.sh — Regression smoke test
 # Checks the pure runner logic and the vLLM symbols the plugin imports, then
 # runs every serving path (PagedAttention, Hybrid-PA) with 5 fixed greedy
-# questions and a concurrent burst, tracking tok/s and a hash of the output.
+# questions and a concurrent burst, tracking tok/s and a hash of the output
+# and of output-token logprobs.
 # Compares against ./scripts/smoke-test-baseline.json if present: a tok/s drop
 # fails, a changed output hash is reported for review (expected after an
 # OpenVINO, vLLM or IR change; otherwise a correctness regression).
@@ -163,19 +164,27 @@ print(text[:160] + ('...' if len(text) > 160 else ''))
   fi
   echo "  Concurrent x$CONCURRENT_REQUESTS: OK"
 
+  local logprobs_sha
+  if ! logprobs_sha=$(run_logprobs_check); then
+    echo "  FAIL: logprobs check"
+    cleanup_container
+    return 1
+  fi
+  echo "  Logprobs: OK"
+
   local avg_tps
   avg_tps=$(python3 -c "print(f'{$total_tokens / ($total_ms/1000.0):.2f}')" 2>/dev/null || echo "0.00")
   echo "  Avg: ${avg_tps} tok/s (total ${total_ms}ms, ${total_tokens} tokens)"
 
   local output_sha
   output_sha=$(printf '%s' "$outputs" | sha256sum | cut -c1-16)
-  echo "  Output sha: $output_sha"
+  echo "  Output sha: $output_sha  Logprobs sha: $logprobs_sha"
 
   cleanup_container
 
-  python3 - "$label" "$total_ms" "$total_tokens" "$avg_tps" "$output_sha" <<'PYEOF'
+  python3 - "$label" "$total_ms" "$total_tokens" "$avg_tps" "$output_sha" "$logprobs_sha" <<'PYEOF'
 import json, os, sys
-model_name, total_ms, total_tokens, avg_tps, output_sha = sys.argv[1:6]
+model_name, total_ms, total_tokens, avg_tps, output_sha, logprobs_sha = sys.argv[1:7]
 results_file = os.environ["RESULTS_FILE"]
 git_sha = os.environ.get("GIT_SHA", "unknown")
 existing = {}
@@ -191,9 +200,72 @@ existing[model_name] = {
     "total_tokens": int(total_tokens),
     "avg_tps": float(avg_tps),
     "output_sha": output_sha,
+    "logprobs_sha": logprobs_sha,
 }
 with open(results_file, "w") as f:
     json.dump(existing, f, indent=2)
+PYEOF
+}
+
+# Output-token logprobs, which the plugin's sampler computes and vLLM slices
+# per request: prints a hash of greedy logprobs taken one request at a time,
+# then checks a concurrent batch mixing logprob and plain requests (one row
+# per token, the chosen token is the top-1, plain requests get none).
+run_logprobs_check() {
+  python3 - "$API_URL" <<'PYEOF'
+import concurrent.futures as cf, hashlib, json, sys, urllib.request
+url = sys.argv[1]
+QUESTIONS = ["Name three prime numbers.", "What is the capital of Japan?",
+             "Say hello in French.", "What is 7 times 8?"]
+TOPS = [5, 0, 2, 1]
+
+def chat(q, top):
+    body = {"model": "/models", "messages": [{"role": "user", "content": q}],
+            "max_tokens": 16, "temperature": 0, "repetition_penalty": 1.0}
+    if top is not None:
+        body.update(logprobs=True, top_logprobs=top)
+    req = urllib.request.Request(url + "/v1/chat/completions", json.dumps(body).encode(),
+                                 {"Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=600) as r:
+        return json.load(r)
+
+def problem(resp, top):
+    c = resp["choices"][0]
+    rows = (c.get("logprobs") or {}).get("content")
+    if top is None:
+        return "plain request got logprobs" if rows else None
+    if not rows or len(rows) != resp["usage"]["completion_tokens"]:
+        return f"{len(rows or [])} logprob rows for {resp['usage']['completion_tokens']} tokens"
+    # A stop token gets a row but is left out of the content.
+    spelled, content = "".join(r["token"] for r in rows), c["message"]["content"] or ""
+    if not spelled.startswith(content) or (c["finish_reason"] == "length" and spelled != content):
+        return f"logprob tokens {spelled!r} do not spell the content {content!r}"
+    for r in rows:
+        alts = [t["logprob"] for t in r["top_logprobs"]]
+        if len(alts) != top or alts != sorted(alts, reverse=True) or r["logprob"] > 0:
+            return f"bad top_logprobs {alts} for logprob {r['logprob']}"
+        if alts and abs(alts[0] - r["logprob"]) > 1e-4:
+            return f"greedy token logprob {r['logprob']} is not the top-1 {alts[0]}"
+    return None
+
+def fail(msg):
+    print(f"  logprobs: {msg}", file=sys.stderr)
+    sys.exit(1)
+
+seq = [chat(q, t) for q, t in zip(QUESTIONS, TOPS)]
+for resp, top in zip(seq, TOPS):
+    if (msg := problem(resp, top)):
+        fail(f"sequential: {msg}")
+jobs = [(q, t) for q, t in zip(QUESTIONS, TOPS)] + [(q, None) for q in QUESTIONS]
+with cf.ThreadPoolExecutor(len(jobs)) as ex:
+    batch = list(ex.map(lambda j: chat(*j), jobs))
+for resp, (_, top) in zip(batch, jobs):
+    if (msg := problem(resp, top)):
+        fail(f"concurrent: {msg}")
+# Values and chosen tokens only: frontends render alternative tokens differently.
+digest = [[(r["token"], round(r["logprob"], 3), [round(t["logprob"], 3) for t in r["top_logprobs"]])
+           for r in resp["choices"][0]["logprobs"]["content"]] for resp in seq]
+print(hashlib.sha256(json.dumps(digest).encode()).hexdigest()[:16])
 PYEOF
 }
 
@@ -385,9 +457,14 @@ for model, new_data in new.items():
     if base_out and base_out != new_data.get('output_sha'):
         status += ', OUTPUT CHANGED'
         changed.append(model)
+    base_lp = base[model].get('logprobs_sha')
+    if base_lp and base_lp != new_data.get('logprobs_sha'):
+        status += ', LOGPROBS CHANGED'
+        if model not in changed:
+            changed.append(model)
     print(f'  {model}: {base_tps:.2f} -> {new_tps:.2f} tok/s ({pct:+.1f}%) [{status}]')
 if changed:
-    print(f'REVIEW: greedy output changed for {len(changed)} model(s); expected '
+    print(f'REVIEW: greedy output or logprobs changed for {len(changed)} model(s); expected '
           'only after an OpenVINO, vLLM or IR change.')
 sys.exit(1 if regressed else 0)
 PYEOF
