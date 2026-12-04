@@ -2,7 +2,6 @@
 
 import functools
 import time
-from types import SimpleNamespace
 
 import numpy as np
 import openvino as ov
@@ -189,33 +188,22 @@ class OpenVINOModelRunnerV1:
         self._position_range_buf = np.arange(
             self.model_config.max_model_len, dtype=np.int64)
 
-        # M-RoPE: the LM takes [3, n] positions computed by vLLM's own model
-        # code (MiniCPM-V 4.7 slice canvas, Qwen3.5 image grid), with decode
-        # positions offset by a per-request delta. Qwen3.5's IR takes
-        # [4, n] with the plain text positions as row 0 (OpenVINO GenAI
-        # qwen3_5).
+        # M-RoPE (Qwen3.5 image grid): the LM takes [4, n] positions with the
+        # plain text positions as row 0 (OpenVINO GenAI qwen3_5) and (t, h, w)
+        # from vLLM's own model code, with decode positions offset by a
+        # per-request delta.
         self._mrope_fn = None
         self._mrope_by_req: dict[str, tuple[np.ndarray, int]] = {}
         hf_config = self.model_config.hf_config
         model_type = getattr(hf_config, "model_type", None)
-        mrope_rows = 3
-        if model_type == "minicpmv4_7":
-            from vllm.model_executor.models.minicpmv4_7 import (
-                MiniCPMV4_7ForConditionalGeneration as minicpm_model)
-            canvas = SimpleNamespace(config=hf_config)
-            minicpm_model._init_canvas_mrope(canvas, vllm_config)
-            self._mrope_fn = functools.partial(
-                minicpm_model.get_mrope_input_positions, canvas)
-        elif model_type in ("qwen3_5", "qwen3_5_moe"):
+        if model_type in ("qwen3_5", "qwen3_5_moe"):
             from vllm.model_executor.models.qwen3_vl import (
                 Qwen3VLForConditionalGeneration)
             self._mrope_fn = functools.partial(
                 Qwen3VLForConditionalGeneration._get_mrope_input_positions,
                 config=hf_config)
-            mrope_rows = 4
-        if self._mrope_fn is not None:
             self._mrope_buf = np.zeros(
-                (mrope_rows, self.scheduler_config.max_num_batched_tokens),
+                (4, self.scheduler_config.max_num_batched_tokens),
                 dtype=np.int64)
 
         # Track requests that have multimodal features.
@@ -379,12 +367,8 @@ class OpenVINOModelRunnerV1:
                                   if hasattr(elem.data, 'shape'))
                 pixel_position_ids = (mm_item["pixel_position_ids"].data
                                       if "pixel_position_ids" in mm_item else None)
-                if "image_grid_thw" in mm_item:
-                    image_grid_thw = mm_item["image_grid_thw"].data
-                elif "tgt_sizes" in mm_item:
-                    image_grid_thw = mm_item["tgt_sizes"].data
-                else:
-                    image_grid_thw = None
+                image_grid_thw = (mm_item["image_grid_thw"].data
+                                  if "image_grid_thw" in mm_item else None)
                 self.encoder_cache[mm_feature.identifier] = self.model.encode_image(
                     pixels, pixel_position_ids, image_grid_thw)
 
@@ -704,8 +688,7 @@ class OpenVINOModelRunnerV1:
 
         input_tokens = self._slice_tensor(self._input_tokens_tensor_base, token_idx)
         if self._mrope_fn is not None:
-            if self._mrope_buf.shape[0] == 4:
-                self._mrope_buf[0, :pos_idx] = self._input_positions_buf[:pos_idx]
+            self._mrope_buf[0, :pos_idx] = self._input_positions_buf[:pos_idx]
             input_positions = torch.from_numpy(self._mrope_buf[:, :pos_idx])
         else:
             input_positions = self._slice_tensor(

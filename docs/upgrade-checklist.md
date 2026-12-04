@@ -28,8 +28,8 @@ IMAGE=vllm-openvino:next ./scripts/smoke-test.sh
    drop a compatibility branch once its version is no longer supported. The
    plugin consumes `WorkerBase`, `bind_kv_cache`, `SchedulerOutput`,
    `ModelRunnerOutput` and other `vllm.*` symbols without running the built-in
-   runner, and borrows private M-RoPE methods from vLLM's Qwen3-VL and
-   MiniCPM-V models. `check-vllm-imports.py` resolves every such import,
+   runner, and borrows a private M-RoPE method from vLLM's Qwen3-VL
+   model. `check-vllm-imports.py` resolves every such import,
    method and dataclass field (add new ones to its `ATTRS`); the smoke test
    runs it, or check a new wheel directly:
 

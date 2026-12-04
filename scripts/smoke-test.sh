@@ -38,6 +38,7 @@ MODELS=(
   # Hybrid-PA without block checkpoints: per-request state slots, draft slots.
   "Qwen3.5-0.8B-int4-ov --no-enable-prefix-caching --speculative-config={\"method\":\"mtp\",\"num_speculative_tokens\":2}"
   "Qwen2.5-Coder-0.5B-Instruct-int4-ov"
+  "MiniCPM5-1B-int4-ov"
 )
 CONCURRENT_REQUESTS=4
 

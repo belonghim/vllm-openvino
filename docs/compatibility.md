@@ -215,7 +215,7 @@ causal.
 ### Hybrid-PA
 
 Hybrid-PA serves hybrid Mamba/attention models (Qwen3.5, LFM2.5, LFM3,
-MiniCPM-V 4.7, Nemotron-H) with standard PagedAttention for attention layers
+Nemotron-H) with standard PagedAttention for attention layers
 and paged conv/SSM state. Gemma-4 is not a candidate: its state is transformer
 KV. The PA transformation names the SSM state input after the op:
 `gated_delta_state_table.N` for GatedDeltaNet (Qwen3.5),
@@ -251,8 +251,8 @@ Hits are block-aligned, so a hit restores the state at the last hit block.
   block id to its `N` KV block ids. `N` is
   `VLLM_OPENVINO_LA_CACHE_INTERVAL_MULTIPLIER`, default 8 (256 tokens). `0`
   selects GenAI's `max(8, checkpoint bytes / KV block bytes)`: 8 for
-  LFM2.5-350M (61 KB checkpoint), 47 (1504 tokens) for Qwen3.5-0.8B and
-  MiniCPM-V 4.7 (10.3 MB). Checkpoints are part of the block page, so a 4 GiB
+  LFM2.5-350M (61 KB checkpoint), 47 (1504 tokens) for Qwen3.5-0.8B
+  (10.3 MB). Checkpoints are part of the block page, so a 4 GiB
   pool holds 570k tokens for LFM2.5 and 90k for Qwen3.5 (280k at 1504 tokens).
 - Checkpoints follow the CPU plugin's state precision: bf16 with AVX-512-BF16,
   f32 otherwise. Qwen3.5-0.8B's checkpoint is then 20.6 MB instead of 10.3 MB,
@@ -370,7 +370,7 @@ numerics).
   the prompt exceeds both 2048 tokens and one step). With a 16-token warmup
   the 26B baseline read 16.9 GB instead of 19.8 GB and the pool was OOM-killed
   once fully resident; leaving out the image put the baseline 0.5-0.6 GB low
-  on gemma-4-E2B and MiniCPM-V. The warmup also halves first-request latency
+  on gemma-4-E2B. The warmup also halves first-request latency
   (Qwen3-1.7B 1.51 -> 0.79 s). Startup cost: 26 s on the 26B, 11 s on E2B.
 - Hybrid-PA conv/SSM slots come out of the KV pool first: without prefix
   caching `max_num_seqs + 1` plus `1 + k` per drafting request; with prefix
@@ -426,23 +426,6 @@ cached images and concurrent requests:
 - The LM's `position_ids [4, n]` carry text positions in row 0 and M-RoPE
   (t, h, w) in rows 1-3, computed by vLLM's `Qwen3VLForConditionalGeneration`;
   decode positions are `index + rope_delta`.
-
-### MiniCPM-V 4.7
-
-The vision IR takes one packed crop per infer: `pixel_values [1,3,14,h*w*14]`
-plus host-built `position_ids`, `window_index` and `merge_index` (same
-algorithms as OpenVINO GenAI's `VisionEncoderMiniCPMv4_7`) and returns merged
-tokens `[tokens, hidden]`. vLLM's zero-padded `pixel_values
-[n_slices,3,14,L_max]` is cut by `tgt_sizes` (passed through the
-`image_grid_thw` slot). Slice placeholders interleave `<slice>`/newline tokens
-with `<|image_pad|>` runs, so embeddings go to the `is_embed` runs only. The LM
-takes `[3, n]` M-RoPE positions from vLLM's
-`MiniCPMV4_7ForConditionalGeneration`; decode positions are
-`index + rope_delta`.
-
-Requires vLLM >= 0.32.0 (#58674, #56372) and Transformers >= 5.18.0.
-MiniCPM-V-4.7-1B-int4 misreads ~10 px text ("HELLO 2026" as "HELLO 2028")
-exactly as OpenVINO GenAI does on the same IR, so this is the model.
 
 ## Sampler
 
@@ -925,12 +908,10 @@ integration is released or supports the current vLLM.
 - `VLLM_USE_RUST_FRONTEND=1` replaces the Python API server with `vllm-rs`
   over the same engine boundary, so the plugin is unchanged; the smoke test
   passes on every path at the same throughput, and image (Qwen3.5, Gemma-4)
-  and JSON-schema requests give the same answers. Two differences:
-  - `validate_request` is called only by the Python frontend, so
-    `prompt_logprobs` fails with HTTP 500 instead of 400. On main since
-    [#69865](https://github.com/vllm-project/vllm/pull/69865) (expected in
-    0.35) the request succeeds with `"prompt_logprobs": [null]` instead.
-    [#67623](https://github.com/vllm-project/vllm/pull/67623) (open) runs the
-    check in the engine core; with it both frontends return 400.
-  - The Rust frontend has no multimodal spec for MiniCPM-V 4.7: image
-    requests get HTTP 400. Serve it with the Python frontend.
+  and JSON-schema requests give the same answers. One difference:
+  `validate_request` is called only by the Python frontend, so
+  `prompt_logprobs` fails with HTTP 500 instead of 400. On main since
+  [#69865](https://github.com/vllm-project/vllm/pull/69865) (expected in
+  0.35) the request succeeds with `"prompt_logprobs": [null]` instead.
+  [#67623](https://github.com/vllm-project/vllm/pull/67623) (open) runs the
+  check in the engine core; with it both frontends return 400.

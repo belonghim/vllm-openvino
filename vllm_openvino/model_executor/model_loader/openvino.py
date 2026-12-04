@@ -307,33 +307,6 @@ class OpenVINOInputBuilder(ABC):
 _TEXT_EMB_CACHE_MAX_SIZE = 8
 
 
-def _crop_position_ids(h: int, w: int, grid_side: int) -> np.ndarray:
-    """Nearest-neighbour bucket of each patch in the grid_side x grid_side table."""
-    boundaries = np.arange(1, grid_side) / grid_side
-    rows = np.searchsorted(boundaries, np.arange(h) / h, side="right")
-    cols = np.searchsorted(boundaries, np.arange(w) / w, side="right")
-    return (rows[:, None] * grid_side + cols[None, :]).reshape(-1).astype(np.int64)
-
-
-def _crop_window_index(h: int, w: int, window: int) -> np.ndarray:
-    """Patch order grouped into window x window attention windows."""
-    pad_h = -(-h // window) * window
-    pad_w = -(-w // window) * window
-    grid = np.full((pad_h, pad_w), -1, dtype=np.int64)
-    grid[:h, :w] = np.arange(h * w).reshape(h, w)
-    grid = grid.reshape(pad_h // window, window, pad_w // window, window)
-    grid = grid.transpose(0, 2, 1, 3).reshape(-1)
-    return grid[grid >= 0]
-
-
-def _crop_merge_index(h: int, w: int, window: int, merge: int) -> np.ndarray:
-    """Token order grouped into merge x merge blocks after window downsample."""
-    post_h, post_w = h // window, w // window
-    index = np.arange(post_h * post_w, dtype=np.int64).reshape(
-        post_h // merge, merge, post_w // merge, merge)
-    return index.transpose(0, 2, 1, 3).reshape(-1)
-
-
 class OpenVINOCausalLM(nn.Module):
 
     def __init__(
@@ -545,20 +518,6 @@ class OpenVINOCausalLM(nn.Module):
             # processor sends raw uint8 pixels and the model normalises them.
             self.mm_input_norm = build_mm_input_norm(model_config)
 
-            # MiniCPM-V 4.6/4.7 encoder: one packed crop per infer plus
-            # host-built position/window/merge index tensors.
-            vision_input_names = {
-                inp.get_any_name() for inp in self.ov_vision_emb_compiled.inputs}
-            self._crop_vision = {"window_index", "merge_index"} <= vision_input_names
-            if self._crop_vision:
-                hf_config = model_config.hf_config
-                vision_config = hf_config.vision_config
-                self._crop_patch_size = vision_config.patch_size
-                self._crop_grid_side = (
-                    vision_config.image_size // vision_config.patch_size)
-                self._crop_window = vision_config.window_kernel_size[0]
-                self._crop_merge = hf_config.merge_kernel_size[0]
-
             vision_merger_path = model_dir / "openvino_vision_embeddings_merger_model.xml"
             if vision_merger_path.exists():
                 vision_merger_model = ov_core.read_model(str(vision_merger_path))
@@ -734,9 +693,6 @@ class OpenVINOCausalLM(nn.Module):
     ) -> np.ndarray:
         """Return the merged vision embeddings [num_tokens, hidden] of one image."""
         pixel_values = self.mm_input_norm(pixel_values, torch.float32)
-        if self._crop_vision:
-            return self._encode_crops(pixel_values, image_grid_thw)
-
         pixel_values_np, image_pos_np = self._prepare_vision_inputs(
             pixel_values.unsqueeze(0),
             pixel_position_ids.unsqueeze(0) if pixel_position_ids is not None else None)
@@ -778,27 +734,6 @@ class OpenVINOCausalLM(nn.Module):
 
         # OpenVINO reuses output buffers, so detach before the next image.
         return vision_embeds_2d.copy()
-
-    def _encode_crops(
-        self, pixel_values: torch.Tensor, tgt_sizes: torch.Tensor,
-    ) -> np.ndarray:
-        """Encode zero-padded crops [n, 3, patch, L_max] one at a time."""
-        crops = self._as_numpy_no_copy(pixel_values)
-        sizes = self._as_numpy_no_copy(tgt_sizes).reshape(-1, 2)
-        outputs = []
-        for crop, (h, w) in zip(crops, sizes.tolist()):
-            length = h * w * self._crop_patch_size
-            self.vision_emb_request.infer({
-                "pixel_values": np.ascontiguousarray(
-                    crop[np.newaxis, :, :, :length], dtype=np.float32),
-                "position_ids": _crop_position_ids(h, w, self._crop_grid_side),
-                "window_index": _crop_window_index(h, w, self._crop_window),
-                "merge_index": _crop_merge_index(
-                    h, w, self._crop_window, self._crop_merge),
-            }, share_outputs=True)
-            out = self.vision_emb_request.get_output_tensor(0)
-            outputs.append(out.data.reshape(-1, out.shape[-1]).copy())
-        return np.concatenate(outputs)
 
     def _prepare_embeddings(
         self,

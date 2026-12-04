@@ -26,8 +26,6 @@ for f in pathlib.Path("vllm_openvino").rglob("*.py"):
                     bad.append(f"{f}: {n.module}.{a.name}")
 
 ATTRS = {
-    "vllm.model_executor.models.minicpmv4_7:MiniCPMV4_7ForConditionalGeneration":
-        ["_init_canvas_mrope", "get_mrope_input_positions"],
     "vllm.model_executor.models.qwen3_vl:Qwen3VLForConditionalGeneration":
         ["_get_mrope_input_positions"],
     "vllm.v1.outputs:ModelRunnerOutput":

@@ -43,5 +43,12 @@
     "avg_tps": 66.49,
     "output_sha": "f7989884cc273e19",
     "logprobs_sha": "d514f539fb189d2c"
+  },
+  "MiniCPM5-1B-int4-ov": {
+    "total_ms": 29661,
+    "total_tokens": 1280,
+    "avg_tps": 43.15,
+    "output_sha": "0ab7724ffe3d6c25",
+    "logprobs_sha": "14eae3cf7c346b38"
   }
 }
