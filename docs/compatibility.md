@@ -91,7 +91,12 @@ Tracked upstream:
   `torchvision==0.29.2` pin) also passed on both frontends with every output
   hash unchanged and decoded at 0.34.0's speed when alternated on the same
   host; it drops `MambaSpec.state_alignment` (#65510), which the plugin does
-  not use.
+  not use. Main `85be8bbf5` (0.35.0rc1.dev231) passed on both frontends with
+  every output hash unchanged and throughput within 6% of the baseline on a
+  loaded host. It includes #67506, which batches each step's sample logprobs
+  for transport: Qwen3-1.7B output-token `logprobs` and `top_logprobs`
+  (single, and 8 concurrent requests mixing them with plain ones) and
+  completions `logprobs` matched 0.34.0 exactly on both frontends.
 - [#71224](https://github.com/vllm-project/vllm/pull/71224) (open) hands out
   equal slabs instead of equal blocks: `KVCacheConfig.num_blocks` counts
   slabs, and a group holds `blocks_per_slab` blocks per slab. The plugin's
