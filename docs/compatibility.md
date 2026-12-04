@@ -590,6 +590,13 @@ covered 45% of Korean tokens and 90% of English ones; adding the Hangul
 tokens (39,525 rows) covers 96% of Korean and leaves English unchanged.
 Tokenizing the candidate tokens adds about 1.7 s to an MTP start.
 
+openvino.genai#4848 (open) takes the other route for DFlash drafts: optimum-intel
+exports the pruned vocabulary with its own lm_head and a constant `d2t`
+output mapping draft token i to target token `i + d2t[i]` (as EAGLE3 does),
+and GenAI checks at load that `d2t` maps to distinct target tokens, then
+removes the output. If MTP drafts are ever exported that way, the drafter must
+read `d2t` instead of pruning the lm_head itself.
+
 Measured (8 CPUs, greedy, 256 tokens, mostly English/code prompts; tok/s for
 1 request / 4 / 8 concurrent):
 
