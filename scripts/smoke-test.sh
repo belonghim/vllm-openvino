@@ -39,6 +39,8 @@ MODELS=(
   "Qwen3.5-0.8B-int4-ov --no-enable-prefix-caching --speculative-config={\"method\":\"mtp\",\"num_speculative_tokens\":2}"
   "Qwen2.5-Coder-0.5B-Instruct-int4-ov"
   "MiniCPM5-1B-int4-ov"
+  # MoE: GatherMatmulCompressed, the CPU plugin's expert kernels.
+  "LFM2.5-8B-A1B-int4-ov"
 )
 CONCURRENT_REQUESTS=4
 

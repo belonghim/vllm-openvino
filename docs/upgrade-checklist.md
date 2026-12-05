@@ -101,7 +101,7 @@ nightly index): the image cannot be rebuilt once the index drops it.
    `check-logic.py` (the runner's model-free logic against brute-force
    references) in the image, then starts each serving path (PagedAttention,
    Hybrid-PA with block checkpoints, Hybrid-PA with prefix caching off and
-   MTP drafts) and checks greedy sequential throughput, an output hash and an
+   MTP drafts, and the MoE model LFM2.5-8B-A1B) and checks greedy sequential throughput, an output hash and an
    output-token logprobs hash against the baseline, a concurrent burst, and
    a concurrent batch mixing logprob and plain requests. `OUTPUT CHANGED` or
    `LOGPROBS CHANGED` is expected after an OpenVINO, vLLM or IR change (review
