@@ -117,8 +117,9 @@ Tracked upstream:
   logits, so a masked draft token is never accepted. On main `fa5edca2e`
   (0.35.0rc1.dev320, needs `torchvision==0.29.2`) masking Qwen3-1.7B's
   `<think>` removed it from greedy, seeded and concurrent output, also with
-  n-gram drafts, and the smoke test passed with every output and logprobs
-  hash unchanged and throughput within 8% of the baseline.
+  n-gram drafts, and the smoke test passed on both frontends with every
+  output and logprobs hash unchanged (decoding at 0.34.0's speed when
+  alternated on the same host).
 - [#53558](https://github.com/vllm-project/vllm/pull/53558) (in 0.33.0) lets a
   platform supply a `KVCacheConfigBuilder`. The plugin keeps the default:
   Hybrid-PA exposes only attention specs and allocates conv/SSM state itself.
@@ -955,10 +956,14 @@ integration is released or supports the current vLLM.
   `<|im_end|>`; values are equal, checked on Qwen2.5-Coder-0.5B), so the smoke
   test reports `LOGPROBS CHANGED` on the four configurations whose logprob
   answers end on a stop token (gemma-4-E2B, both Qwen3.5-0.8B runs,
-  Qwen2.5-Coder-0.5B); main 85be8bbf5 keeps every hash. Another difference:
+  Qwen2.5-Coder-0.5B); main 85be8bbf5 and fa5edca2e keep every hash, and on
+  fa5edca2e image requests still work and decoding matched 0.34.0 when
+  alternated on the same host. Another difference:
   `validate_request` is called only by the Python frontend, so
   `prompt_logprobs` fails with HTTP 500 instead of 400. On main since
   [#69865](https://github.com/vllm-project/vllm/pull/69865) (expected in
-  0.35) the request succeeds with `"prompt_logprobs": [null]` instead.
+  0.35) the request succeeds with `"prompt_logprobs": [null]` instead, and
+  `echo` with `logprobs` returns `null` for every prompt token: the client
+  gets no error and no scores.
   [#67623](https://github.com/vllm-project/vllm/pull/67623) (open) runs the
   check in the engine core; with it both frontends return 400.
