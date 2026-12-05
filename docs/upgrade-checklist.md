@@ -106,7 +106,11 @@ nightly index): the image cannot be rebuilt once the index drops it.
    a concurrent batch mixing logprob and plain requests. `OUTPUT CHANGED` or
    `LOGPROBS CHANGED` is expected after an OpenVINO, vLLM or IR change (review
    the text, then `--update-baseline`); with none of those it is a
-   correctness regression.
+   correctness regression. The hashes belong to the host that recorded the
+   baseline (Ryzen 9 7900: AVX-512 BF16, no AMX): the CPU plugin picks the
+   runtime precision and kernels from the ISA, and on MoE models also from
+   the number of rows in a step, so on another CPU family record a baseline
+   there before judging a change.
    It then forces preemption with a small pool and checks
    that every resumed request completes, and runs a same-step prefix hit next
    to MTP drafts on Hybrid-PA. Set `IMAGE=<candidate-image>` to run
