@@ -109,6 +109,16 @@ Tracked upstream:
   blocks per scheduler block): numpy fails to broadcast, or when exactly 8
   blocks are new it silently zeroes the wrong ones. The worker flattens the
   per-group lists and still accepts 0.34.0's flat list.
+- [#68976](https://github.com/vllm-project/vllm/pull/68976) (main, after
+  0.34.0) adds `--masked-token-ids` (`ModelConfig.masked_token_ids`). MRV2
+  runners, not the sampler, set those logits to `-inf`, so the plugin's runner
+  ignored it silently; it now does the same before the grammar bitmask, read
+  with `getattr` so 0.34.0 still loads. Drafts are verified against the masked
+  logits, so a masked draft token is never accepted. On main `fa5edca2e`
+  (0.35.0rc1.dev320, needs `torchvision==0.29.2`) masking Qwen3-1.7B's
+  `<think>` removed it from greedy, seeded and concurrent output, also with
+  n-gram drafts, and the smoke test passed with every output and logprobs
+  hash unchanged and throughput within 8% of the baseline.
 - [#53558](https://github.com/vllm-project/vllm/pull/53558) (in 0.33.0) lets a
   platform supply a `KVCacheConfigBuilder`. The plugin keeps the default:
   Hybrid-PA exposes only attention specs and allocates conv/SSM state itself.

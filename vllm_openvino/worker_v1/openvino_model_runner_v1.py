@@ -121,6 +121,10 @@ class OpenVINOModelRunnerV1:
             vocab_size=self.model_config.get_vocab_size(),
             reasoning_config=vllm_config.reasoning_config,
         )
+        # vLLM >= 0.35 (--masked-token-ids): never sampled, as in MRV2.
+        masked = getattr(self.model_config, "masked_token_ids", None)
+        self.masked_token_ids = (torch.tensor(masked, dtype=torch.int64)
+                                 if masked else None)
 
         # KV cache — set by worker after initialize_cache
         self.kv_caches: list[tuple[ov.Tensor, ov.Tensor]] = []
@@ -999,6 +1003,8 @@ class OpenVINOModelRunnerV1:
         scheduler_output, logits = self._execute_state
         self._execute_state = None
 
+        if self.masked_token_ids is not None:
+            logits.index_fill_(-1, self.masked_token_ids, float("-inf"))
         if grammar_output is not None:
             apply_grammar_bitmask(
                 logits, self.input_batch.req_ids,

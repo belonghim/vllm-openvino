@@ -61,7 +61,10 @@ Verify every overridden or consumed symbol in:
 `sampler.py`, `worker_v1/input_batch.py` and `worker_v1/ngram_proposer.py` are
 copies of vLLM 0.32's V1 sampler, `InputBatch` and `NgramProposer`. They do
 not break when vLLM changes, but compare them with the new release's sampling
-semantics (new `SamplingParams` fields, changed defaults). The runner's
+semantics (new `SamplingParams` fields, changed defaults), and diff the
+logits handling in MRV2's `sample()` (`vllm/v1/worker/gpu/model_runner.py`):
+server-wide options such as `masked_token_ids` live there, not in the
+sampler, and are silently ignored unless the plugin's runner mirrors them. The runner's
 `apply_grammar_bitmask` reads the row layout produced by
 `StructuredOutputManager.grammar_bitmask`; diff it against vLLM's
 `apply_grammar_bitmask` (0.33 moved to a fixed stride per request).
