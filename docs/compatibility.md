@@ -940,7 +940,12 @@ integration is released or supports the current vLLM.
 - `VLLM_USE_RUST_FRONTEND=1` replaces the Python API server with `vllm-rs`
   over the same engine boundary, so the plugin is unchanged; the smoke test
   passes on every path at the same throughput, and image (Qwen3.5, Gemma-4)
-  and JSON-schema requests give the same answers. One difference:
+  and JSON-schema requests give the same answers. On 0.34.0 it returns the
+  stop token's logprobs row with an empty `token` (the Python frontend gives
+  `<|im_end|>`; values are equal, checked on Qwen2.5-Coder-0.5B), so the smoke
+  test reports `LOGPROBS CHANGED` on the four configurations whose logprob
+  answers end on a stop token (gemma-4-E2B, both Qwen3.5-0.8B runs,
+  Qwen2.5-Coder-0.5B); main 85be8bbf5 keeps every hash. Another difference:
   `validate_request` is called only by the Python frontend, so
   `prompt_logprobs` fails with HTTP 500 instead of 400. On main since
   [#69865](https://github.com/vllm-project/vllm/pull/69865) (expected in
