@@ -719,6 +719,15 @@ decode. Where the time goes, so tuning effort is not spent in the wrong place:
   on Qwen3-1.7B and Qwen2.5-Coder-0.5B, mean top-20 KL 0.007 / 0.016 nats,
   not growing with context; the flips were near ties. This bounds the effect;
   it does not replace a task benchmark.
+  The CPU plugin on 2026.5.0 also accepts `KV_CACHE_PRECISION=u4` (key
+  `[heads, 32 + 16, head]`, value `[heads, 32, head + 16]`, 53% of the u8
+  block). The plugin does not offer it. A local trial on Qwen3-1.7B decoded
+  at 0.9k / 7.6k / 16.9k context in 43 / 57 / 74 ms (`u8` 46 / 64 / 85,
+  `bf16` 45 / 72 / 110). Against `bf16` on 33 next-token positions
+  (0.3k-20k tokens), top-20 KL was 0.029 nats mean / 0.29 max with 30/33
+  top-1 agreement; `u8` gave 0.0028 / 0.013 and 33/33. Serving u4 would
+  also need a spec page smaller than vLLM's `uint8` page, which
+  `page_size_padded` cannot express.
 - **Prefill is at the matmul ceiling** (~2.5 TFLOP/s; Qwen3-1.7B ~840-890
   tok/s at 1k tokens) and slows with context (845 / 732 / 607 / 403 tok/s at
   the four lengths above) as attention grows to about half the time. The PA
