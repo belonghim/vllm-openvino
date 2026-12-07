@@ -100,11 +100,33 @@ def apply_paged_attention_transformation(model: ov.Model, model_type: str) -> No
             "wrong. Qwen3.5 text-only exports hit this (openvino#39652 does "
             "not match current optimum-intel exports); export the multimodal "
             "model instead.")
+    move_conv_swish_before_unsqueeze(model)
     if model_type == HYBRID_MAMBA:
         logger.info(
             "Hybrid model: applied PagedAttention transformation "
             "(attention layers -> PagedAttention, conv/SSM layers -> "
             "linear attention paged state).")
+
+
+def move_conv_swish_before_unsqueeze(model: ov.Model) -> None:
+    """PagedCausalConv1D -> Unsqueeze -> Swish becomes PagedCausalConv1D ->
+    Swish -> Unsqueeze. On the dynamic [tokens, channels, 1] shape the CPU
+    plugin calls its eltwise kernel once per element (it works along the last
+    dim and does not collapse dims of dynamic shapes): 18 such Swish ops took
+    303 of 1707 ms of a Qwen3.5-0.8B prefill, 31 ms on [tokens, channels]."""
+    for op in model.get_ops():
+        if op.get_type_name() != "Swish" or op.get_input_size() != 1:
+            continue
+        unsqueeze = op.input_value(0).get_node()
+        if (unsqueeze.get_type_name() != "Unsqueeze"
+                or unsqueeze.input_value(0).get_node().get_type_name()
+                != "PagedCausalConv1D"
+                or len(unsqueeze.output(0).get_target_inputs()) != 1):
+            continue
+        swish = ov.opset8.swish(unsqueeze.input_value(0))
+        moved = ov.opset8.unsqueeze(swish, unsqueeze.input_value(1))
+        for target in list(op.output(0).get_target_inputs()):
+            target.replace_source_output(moved.output(0))
 
 
 def find_llm_matmul(model: ov.Model):
