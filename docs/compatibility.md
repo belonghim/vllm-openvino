@@ -751,15 +751,25 @@ decode. Where the time goes, so tuning effort is not spent in the wrong place:
   `PagedCausalConv1D -> Unsqueeze -> Swish` on `[tokens, 6144, 1]`, and for a
   dynamic shape the CPU eltwise executor does not collapse dims: it calls its
   JIT kernel once per run of the last dim, here once per element. The loader
-  moves the `Swish` in front of the `Unsqueeze` (31 ms on `[tokens, 6144]`).
+  moves the `Swish` in front of the `Unsqueeze` (31 ms on `[tokens, 6144]`);
+  openvinotoolkit/openvino#40824 reports the executor (a bare `Swish` on
+  `[?, 6144, 1]` with 1906 rows: 18.0 ms, 2.1 ms with a static shape).
   Output and logprobs hashes are unchanged on every smoke-test configuration
   and on Qwen3.5-2B. On stock 2026.5.0, alternated with the previous commit
   (3 x 1906-token prefill / 16 concurrent x 128 tokens, seconds):
   Qwen3.5-0.8B 16.7-16.8 / 10.0-10.2 -> 16.0-16.2 / 9.6, Qwen3.5-2B
   20.8-22.0 / 12.8-13.7 -> 19.5 / 12.6-12.8; LFM2.5-8B-A1B has no such
   `Swish` and is unchanged. With #40818 the prefill goes 1707 -> 1467 ms.
-  `PagedCausalConv1D` itself (271 ms of that prefill) shifts its state per
-  channel and re-converts the weights on every token.
+  `PagedCausalConv1D` itself (271-283 ms of that prefill) shifts its state
+  per channel and re-converts the weights on every token.
+  openvinotoolkit/openvino#40823 (open, ours) reads the taps from the input
+  rows once a sequence has `window - 1` tokens in the call, with the same
+  multiply-add chain: 283 -> 50 ms, decode unchanged. A 2026.5.0 plugin with
+  #40818 and #40823 kept every smoke-test hash; against #40818 alone, 3 x
+  1906-token prefill went 4.46-4.52 -> 3.69-3.72 s on Qwen3.5-0.8B and
+  7.97-8.05 -> 7.32-7.44 s on Qwen3.5-2B (16.7-16.8 and 20.8-22.0 s on stock
+  2026.5.0 before the `Swish` move). What remains of the 0.8B prefill
+  (1232 ms) is compressed matmuls 698 and the GDN kernel 316.
 - **KV precision: the `u8` default is the fastest.** Qwen3-1.7B decode at
   1.2k / 4.5k / 8.7k / 17.5k context: `u8` 36 / 43 / 51 / 70 ms, `bf16`
   37 / 48 / 61 / 88 ms; prefill is the same. On 80 teacher-forced positions
