@@ -733,9 +733,18 @@ decode. Where the time goes, so tuning effort is not spent in the wrong place:
   a head through scalar indexed loads. Its prefill runs the ~72 GFLOP
   recurrence at about 14 GFLOP/s, and at c16 it reads and writes ~0.3 GB of
   bf16 state per step, about 10 ms at this host's bandwidth, in 48-50 ms.
-  `PagedCausalConv1D` is 3-5%. No CPU PR targets the kernel (the GPU has
-  #40286 for single-token decode); it is OpenVINO kernel work, not a plugin
-  setting.
+  `PagedCausalConv1D` is 3-5%. It is OpenVINO kernel work, not a plugin
+  setting. openvinotoolkit/openvino#40818 (open, ours) gives a work item 32
+  state rows of a head, so q and k are loaded and normalized once per token
+  for all of them, with the same per-row arithmetic. A 2026.5.0 plugin built
+  with it kept every smoke-test output and logprobs hash and, alternated with
+  the unpatched build (3 x 1906-token prefill / 128 tokens at 1 request / at
+  16 concurrent, seconds): Qwen3.5-0.8B 16.8-20.8 / 2.6-2.7 / 9.8-11.3 ->
+  6.0 / 2.3 / 5.1; Qwen3.5-2B 21.3-22.1 / 4.8-5.0 / 12.6-13.3 -> 10.3-10.5 /
+  4.5 / 7.8; Qwen3.6-35B-A3B (4 concurrent) 76-89 / 9.7-10.5 / 22-30 ->
+  26.7 / 8.3 / 16.4. The GDN node on Qwen3.5-0.8B went from 3876 to 270 ms
+  per prefill and from 33 to 5.1 ms per c16 step. Re-measure the Hybrid-PA
+  rows of this document once it is in a release.
 - **KV precision: the `u8` default is the fastest.** Qwen3-1.7B decode at
   1.2k / 4.5k / 8.7k / 17.5k context: `u8` 36 / 43 / 51 / 70 ms, `bf16`
   37 / 48 / 61 / 88 ms; prefill is the same. On 80 teacher-forced positions
