@@ -832,6 +832,29 @@ decode. Where the time goes, so tuning effort is not spent in the wrong place:
   identical, 2 were solved only with `0` and 1 only with 32. The shift
   changes wording, not accuracy. Decode is unchanged. The default stays at
   OpenVINO's 32.
+- **MoE expert matmuls run without that quantization.** On LFM2.5-8B-A1B
+  `GatherMatmulCompressed` is 67% of a 1904-token prefill (2.18 of 3.27 s)
+  and 83% of a 16-concurrent decode step (110 of 133 ms). 92% of the prefill
+  share is inside the per-expert oneDNN GEMMs (gather/scatter 6%, bucket
+  padding 7% of rows), which run at 1.0-1.07 TMAC/s from 128 to 2048 rows
+  for every expert shape, against 1.39-1.49 for the dense
+  `FullyConnectedCompressed` nodes of the same model with the same `u4`
+  weights and group-128 scales. The difference is the quantization above:
+  the CPU plugin applies it to `u4`/`u8` weights in `FullyConnected`, but in
+  `GatherMatmul` only to `u3` (2026.5.0 and master). A 2026.5.0 plugin with
+  that restriction lifted for `u4`/`u8` ran the expert GEMMs at 1.32-1.43
+  TMAC/s (alternated runs, 3 x 1904-token prefill / 128 tokens at 16 or 4
+  concurrent; KL as in the table, against group size `0`, 192 positions):
+
+  | | prefill | concurrent decode | KL: dense only -> with experts | excess |
+  |---|---|---|---|---|
+  | LFM2.5-8B-A1B | 9.6 -> 7.8-7.9 s | 18.6-19.8 -> 15.3-15.4 s | 0.0275 -> 0.0270 | -0.0006 [-0.0074, 0.0073] |
+  | Qwen3.6-35B-A3B | 20.5 -> 18.6-19.7 s | 17.1-17.4 -> 16.0-16.1 s | 0.0068 -> 0.0062 | -0.0006 [-0.0021, 0.0007] |
+  | gemma-4-26B-A4B | 19.9-20.1 -> 16.3-16.6 s | 18.3-18.7 -> 15.5-15.6 s | 0.255 -> 0.440 | +0.185 [0.017, 0.423] |
+
+  Single-stream decode is unchanged. It is a trade, not removed waste: the
+  output changes, and gemma-4-26B-A4B, already the model the dense
+  quantization costs most, loses more. Not reported upstream.
 - **Other CPU compile properties** (Qwen3-1.7B, concurrency 1/8) are best at
   OpenVINO's defaults: `INFERENCE_PRECISION` (already bf16), `ENABLE_CPU_PINNING`
   (already on). `ENABLE_HYPER_THREADING=false` cost 13% at concurrency 8 and
