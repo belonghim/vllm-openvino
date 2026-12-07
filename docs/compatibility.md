@@ -712,6 +712,30 @@ decode. Where the time goes, so tuning effort is not spent in the wrong place:
   is flat from 4 to 24 threads (33.5-34.5 ms), so a single stream needs ~4
   CPUs; only reading fewer bytes makes it faster. On MoE models
   `GatherMatmulCompressed` is 62-78% of node time.
+- **Hybrid-PA time goes to OpenVINO's GatedDeltaNet kernel.** Per-node
+  `PERF_COUNT` profile on 2026.5.0 (1906-token prefill, 128-token greedy
+  decode, loaded host). The CPU plugin reports each node's running average
+  over the request's infers, so per-infer times are differences of averages;
+  they summed to within 2.5 ms of the infer wall time.
+
+  | | prefill | decode c1 | decode c16 |
+  |---|---|---|---|
+  | Qwen3-1.7B | 2.66 s: matmul 84%, PA 11% | 40 ms: matmul 94% | 50 ms: matmul 86%, PA 10% |
+  | Qwen3.5-0.8B | 6.99 s: GDN 75%, matmul 12% | 23.5 ms: matmul 77%, GDN 16% | 84 ms: GDN 62%, matmul 26% |
+  | Qwen3.5-2B | 8.27 s: GDN 62%, matmul 27% | 45 ms: matmul 88%, GDN 8% | 106 ms: GDN 46%, matmul 44% |
+
+  `PagedGatedDeltaNet` costs the same on both Qwen3.5 sizes (5.1-5.2 s
+  prefill, 3.3 ms c1, 48-50 ms c16; both have 18 GDN layers of 16 x 128 x
+  128), and it is why Hybrid-PA prefill and batched decode trail dense models.
+  The CPU kernel (`recurrent_linear_attn_paged_impl`, last changed in #36160)
+  splits work over (sequence, value head, value dim) and walks tokens one at a
+  time in each item, re-reading and L2-normalizing q and k in all 128 items of
+  a head through scalar indexed loads. Its prefill runs the ~72 GFLOP
+  recurrence at about 14 GFLOP/s, and at c16 it reads and writes ~0.3 GB of
+  bf16 state per step, about 10 ms at this host's bandwidth, in 48-50 ms.
+  `PagedCausalConv1D` is 3-5%. No CPU PR targets the kernel (the GPU has
+  #40286 for single-token decode); it is OpenVINO kernel work, not a plugin
+  setting.
 - **KV precision: the `u8` default is the fastest.** Qwen3-1.7B decode at
   1.2k / 4.5k / 8.7k / 17.5k context: `u8` 36 / 43 / 51 / 70 ms, `bf16`
   37 / 48 / 61 / 88 ms; prefill is the same. On 80 teacher-forced positions
