@@ -23,11 +23,7 @@ from vllm.multimodal.inputs import MultiModalFeatureSpec
 from vllm.sampling_params import SamplingParams
 
 from vllm.v1.worker.utils import bind_kv_cache
-from vllm.v1.kv_cache_interface import KVCacheSpec, KVCacheConfig
-try:
-    from vllm.v1.kv_cache_interface import FullAttentionSpec
-except ImportError:  # vLLM > 0.34 (#61452): the policy moved to the manager
-    from vllm.v1.kv_cache_interface import AttentionSpec as FullAttentionSpec
+from vllm.v1.kv_cache_interface import AttentionSpec, KVCacheSpec, KVCacheConfig
 from vllm.v1.outputs import DraftTokenIds, ModelRunnerOutput
 from vllm.v1.worker.worker_base import WorkerBase, CompilationTimes
 from vllm.v1.core.sched.output import SchedulerOutput, NewRequestData
@@ -455,7 +451,7 @@ class OpenVINOWorkerV1(WorkerBase):
             page_size_padded = -(-self.get_cache_block_size_bytes()
                                  // len(key_cache_config))
         for idx, (key_cache_shape, value_cache_shape) in enumerate(zip(key_cache_config, value_cache_config)):
-            spec = FullAttentionSpec(
+            spec = AttentionSpec(
                 block_size=block_size,
                 num_kv_heads=max(key_cache_shape[1].get_length(), value_cache_shape[1].get_length()),
                 head_size=max(key_cache_shape[3].get_length(), value_cache_shape[3].get_length()),
@@ -480,7 +476,7 @@ class OpenVINOWorkerV1(WorkerBase):
         return kv_cache_spec
 
     def get_kv_cache_layer_configs(self):
-        """vLLM > 0.34 (#61452) asks for the spec plus its allocation policy."""
+        """vLLM (#61452) asks for the spec plus its allocation policy."""
         from vllm.v1.core.single_type_kv_cache_manager import (  # noqa: PLC0415
             FullAttentionManager)
         return {name: FullAttentionManager.layer_config(spec)

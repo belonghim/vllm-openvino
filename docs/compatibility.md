@@ -2,7 +2,7 @@
 
 ## Requirements
 
-- vLLM `0.34.0`
+- vLLM `0.35.0`
 - OpenVINO `>= 2026.4.1`; the image pins `2026.5.0`, which has the MoE
   prefill fix (#39086) and reads IRs exported with 2026.5 (LFM3). It passed
   the smoke test with every output hash unchanged from nightly
@@ -28,7 +28,7 @@ call on CPU). It imports none of the modules upstream removes. The sampler
 needs no `torch.ops._C` kernel; vLLM's CPU path calls `greedy_argmax` and
 `fused_gumbel_argmax`, which the `VLLM_TARGET_DEVICE=empty` wheel lacks.
 
-vLLM 0.34.0 has no MRV1 and no `VLLM_USE_V2_MODEL_RUNNER` switch (#63373);
+Since 0.34.0 vLLM has no MRV1 and no `VLLM_USE_V2_MODEL_RUNNER` switch (#63373);
 leave the variable unset. The plugin's platform and runner do not depend on
 `HAS_TRITON`, which is false on CPU hosts with the PyPI wheel.
 
@@ -61,16 +61,15 @@ Tracked upstream:
 - [#61452](https://github.com/vllm-project/vllm/pull/61452) (in 0.35.0) moves allocation policy from `KVCacheSpec`
   onto the KV cache managers: `FullAttentionSpec` is removed and
   `get_kv_cache_spec()` becomes `get_kv_cache_layer_configs()`. The worker
-  supports both: it imports `AttentionSpec` when `FullAttentionSpec` is gone
-  and wraps each spec in `FullAttentionManager.layer_config()`.
+  builds `AttentionSpec`s and wraps each in
+  `FullAttentionManager.layer_config()`.
   `page_size_padded` stays on `AttentionSpec`. On main `5ec99956a`
   Qwen3-1.7B and Qwen3.5-0.8B planned the same blocks as on 0.33.0 with
   identical greedy output, MTP drafted, and the smoke test passed on both
   frontends. That main pins `torchvision==0.29.2`.
-- [#63830](https://github.com/vllm-project/vllm/pull/63830) (main, after
-  0.34.0) removes `mamba_cache_mode`; prefix caching alone now selects Mamba
-  state caching. The platform's `mamba_cache_mode = "none"` override is
-  guarded by `hasattr` and becomes a no-op. Hybrid-PA is unaffected because
+- [#63830](https://github.com/vllm-project/vllm/pull/63830) (in 0.35.0)
+  removes `mamba_cache_mode`; prefix caching alone now selects Mamba
+  state caching. Hybrid-PA is unaffected because
   it exposes only attention specs: `has_mamba_layers` stays false, so the
   scheduler never reads `mamba_block_size`, and the core's Mamba block-size
   resolution (#67994) finds no Mamba spec. Async scheduling depth (#64145)
@@ -78,8 +77,7 @@ Tracked upstream:
   passed (preemption, prefix hit next to MTP drafts) at or above 0.34.0's
   throughput, and Qwen3.5-0.8B and Qwen3-1.7B planned the same blocks with
   identical greedy output, sequential and concurrent.
-- [#69814](https://github.com/vllm-project/vllm/pull/69814) (main, after
-  0.34.0) drops the ungrouped memory helpers (`estimate_max_model_len`,
+- [#69814](https://github.com/vllm-project/vllm/pull/69814) (in 0.35.0) drops the ungrouped memory helpers (`estimate_max_model_len`,
   `check_enough_kv_cache_memory`, `may_override_num_blocks`) and passes
   `num_blocks` straight into config materialization; #69706 drops
   `pcp_world_size` from the KV cache managers. The plugin uses none of them
@@ -109,12 +107,10 @@ Tracked upstream:
   breaks the worker's zeroing on Hybrid-PA with block checkpoints (8 KV
   blocks per scheduler block): numpy fails to broadcast, or when exactly 8
   blocks are new it silently zeroes the wrong ones. The worker flattens the
-  per-group lists and still accepts 0.34.0's flat list.
-- [#68976](https://github.com/vllm-project/vllm/pull/68976) (main, after
-  0.34.0) adds `--masked-token-ids` (`ModelConfig.masked_token_ids`). MRV2
+  per-group lists and still accepts 0.35.0's flat list.
+- [#68976](https://github.com/vllm-project/vllm/pull/68976) (in 0.35.0) adds `--masked-token-ids` (`ModelConfig.masked_token_ids`). MRV2
   runners, not the sampler, set those logits to `-inf`, so the plugin's runner
-  ignored it silently; it now does the same before the grammar bitmask, read
-  with `getattr` so 0.34.0 still loads. Drafts are verified against the masked
+  ignored it silently; it now does the same before the grammar bitmask. Drafts are verified against the masked
   logits, so a masked draft token is never accepted. On main `fa5edca2e`
   (0.35.0rc1.dev320, needs `torchvision==0.29.2`) masking Qwen3-1.7B's
   `<think>` removed it from greedy, seeded and concurrent output, also with
@@ -125,21 +121,11 @@ Tracked upstream:
   platform supply a `KVCacheConfigBuilder`. The plugin keeps the default:
   Hybrid-PA exposes only attention specs and allocates conv/SSM state itself.
 
-vLLM 0.34.0 (same tree as rc4, still `torch==2.14.0`/`torchvision==0.29.0`):
-the smoke test passed on both frontends at or above 0.33.0's throughput,
-Qwen3.5 and Gemma-4 image requests worked on both, and `prompt_logprobs` is
-still rejected (400, or 500 under the Rust frontend). Qwen3.5-2B MTP with
-prefix caching hit a repeated 2.3k-token prompt in 0.29 s (14.2 s cold) with
-76% acceptance on rc4.
-
-vLLM 0.35.0 (tag `4cc0dd4cb`, not yet on PyPI) includes #61452, #63830,
-#69814, #68976 and #69865 and needs `torchvision==0.29.2` (0.29.0 fails to
-resolve) and `transformers >= 5.16.1, < 5.26`. With the image's pins otherwise
-unchanged, the smoke test passed on both frontends with every output and
-logprobs hash unchanged and throughput at or above the baseline. Qwen3.5 and
-Gemma-4 image requests worked under the Rust frontend, where
-`prompt_logprobs` now returns 200 with null scores (#69865); the Python
-frontend still rejects it with 400.
+vLLM 0.35.0 (PyPI wheel, tag `4cc0dd4cb`) needs `torchvision==0.29.2` (0.29.0
+fails to resolve) and `transformers >= 5.16.1, < 5.26`. On the image built
+with those pins the smoke test passed on both frontends with every output and
+logprobs hash unchanged from 0.34.0 and throughput at or above the baseline.
+On the tag, Qwen3.5 and Gemma-4 image requests worked under the Rust frontend.
 
 The copies track vLLM-side formats the plugin consumes. Since 0.33.0 the
 grammar bitmask gives each structured-output request a fixed block of
@@ -465,8 +451,7 @@ Korean), so wrong answers without thinking (17*23 = 159) are the model's.
   parallel tool call thought past 2048 tokens and an unbounded JSON array
   never closed. With OpenBMB's sampling (`temperature 0.9, top_p 0.95`) or
   `maxItems`, both finished.
-- The Rust frontend has no `minicpm5` tool parser (0.34.0 and main
-  `85be8bbf5`); reasoning, budgets and JSON schema work there.
+- The Rust frontend has no `minicpm5` tool parser (0.35.0); reasoning, budgets and JSON schema work there.
 - 8 CPUs, 256-token greedy completions on a loaded host (load 9-15): 47 /
   164 / 284 / 513 / 707 tok/s aggregate at 1 / 4 / 8 / 16 / 32 requests.
   N-gram (k=4) took a code rename from 41 to 114 tok/s single-stream and 146
@@ -1075,18 +1060,12 @@ integration is released or supports the current vLLM.
 - `VLLM_USE_RUST_FRONTEND=1` replaces the Python API server with `vllm-rs`
   over the same engine boundary, so the plugin is unchanged; the smoke test
   passes on every path at the same throughput, and image (Qwen3.5, Gemma-4)
-  and JSON-schema requests give the same answers. On 0.34.0 it returns the
-  stop token's logprobs row with an empty `token` (the Python frontend gives
-  `<|im_end|>`; values are equal, checked on Qwen2.5-Coder-0.5B), so the smoke
-  test reports `LOGPROBS CHANGED` on the four configurations whose logprob
-  answers end on a stop token (gemma-4-E2B, both Qwen3.5-0.8B runs,
-  Qwen2.5-Coder-0.5B); main 85be8bbf5 and fa5edca2e keep every hash, and on
-  fa5edca2e image requests still work and decoding matched 0.34.0 when
-  alternated on the same host. Another difference:
+  and JSON-schema requests give the same answers, with every output and
+  logprobs hash equal to the Python frontend's. One difference:
   `validate_request` is called only by the Python frontend, so
-  `prompt_logprobs` fails with HTTP 500 instead of 400. On main since
+  `prompt_logprobs` is not rejected: since
   [#69865](https://github.com/vllm-project/vllm/pull/69865) (in 0.35.0) the
-  request succeeds with `"prompt_logprobs": [null]` instead, and
+  request succeeds with `"prompt_logprobs": [null]`, and
   `echo` with `logprobs` returns `null` for every prompt token: the client
   gets no error and no scores.
   [#67623](https://github.com/vllm-project/vllm/pull/67623) (open) runs the

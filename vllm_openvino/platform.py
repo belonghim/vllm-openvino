@@ -351,13 +351,9 @@ class OpenVinoPlatform(Platform):
         if speculative_config is not None:
             # Drafts go back to the scheduler through take_draft_token_ids,
             # which needs synchronous scheduling; async scheduling sends -1
-            # placeholders instead of the drafts (vLLM 0.34 enables it for
+            # placeholders instead of the drafts (vLLM enables it for
             # ngram by default).
             vllm_config.scheduler_config.async_scheduling = False
-
-        if hybrid_pa and hasattr(cache_config, "mamba_cache_mode"):
-            cache_config.mamba_cache_mode = "none"
-            cache_config.mamba_block_size = None
 
         precision_key = envs.VLLM_OPENVINO_KV_CACHE_PRECISION
         cache_dtype = envs.KV_CACHE_PRECISION_MAP.get((precision_key or "").lower())

@@ -11,7 +11,7 @@ Models must be pre-exported to OpenVINO IR with [optimum-intel](https://github.c
 ## Requirements
 
 - Linux x86-64 with AVX2 or newer
-- Python >= 3.11, vLLM 0.34.0, OpenVINO >= 2026.4.1
+- Python >= 3.11, vLLM 0.35.0, OpenVINO >= 2026.4.1
 
 ## Installation
 
@@ -137,7 +137,7 @@ The serving path is chosen from the IR. Both need `ScaledDotProductAttention` op
 ## Limitations
 
 - LoRA, pin memory, and tensor/pipeline parallelism are not supported.
-- `prompt_logprobs` (and `echo` with `logprobs`) is rejected with HTTP 400 because logits are computed only at sampled positions (HTTP 500 under `VLLM_USE_RUST_FRONTEND=1`). Output-token `logprobs` work.
+- `prompt_logprobs` (and `echo` with `logprobs`) is rejected with HTTP 400 because logits are computed only at sampled positions. Under `VLLM_USE_RUST_FRONTEND=1` the request returns 200 with `null` scores instead. Output-token `logprobs` work.
 - With `VLLM_USE_RUST_FRONTEND=1`, MiniCPM5 tool calling is unavailable: the Rust frontend has no `minicpm5` tool parser and fails to start with `--tool-call-parser minicpm5`.
 - Custom logits processors (`--logits-processors`) fail at startup; only vLLM's builtin `min_p`, `logit_bias` and `min_tokens` are applied.
 - vLLM V1 engine only. Models without `ScaledDotProductAttention` ops are rejected; re-export them with SDPA.

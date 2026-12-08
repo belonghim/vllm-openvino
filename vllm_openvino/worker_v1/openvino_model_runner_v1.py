@@ -121,8 +121,8 @@ class OpenVINOModelRunnerV1:
             vocab_size=self.model_config.get_vocab_size(),
             reasoning_config=vllm_config.reasoning_config,
         )
-        # vLLM >= 0.35 (--masked-token-ids): never sampled, as in MRV2.
-        masked = getattr(self.model_config, "masked_token_ids", None)
+        # --masked-token-ids: never sampled, as in MRV2.
+        masked = self.model_config.masked_token_ids
         self.masked_token_ids = (torch.tensor(masked, dtype=torch.int64)
                                  if masked else None)
 

@@ -70,7 +70,7 @@ sampler, and are silently ignored unless the plugin's runner mirrors them. The r
 `apply_grammar_bitmask` (0.33 moved to a fixed stride per request).
 
 Pay particular attention to `WorkerBase`, `ModelRunnerOutput`,
-`SchedulerOutput`, `AttentionMetadata`, `KVCacheSpec`, `FullAttentionSpec`,
+`SchedulerOutput`, `AttentionMetadata`, `KVCacheSpec`, `AttentionSpec`,
 `bind_kv_cache`, and `CompilationTimes`.
 
 ## Version Pins
