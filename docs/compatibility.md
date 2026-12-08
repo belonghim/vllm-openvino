@@ -58,8 +58,7 @@ Tracked upstream:
   test passed at 0.33.0's throughput. `encoder_input_updates` only manage the
   worker's copy of multimodal payloads; the runner keeps its own
   `mm_features`.
-- [#61452](https://github.com/vllm-project/vllm/pull/61452) (merged after
-  v0.34.0rc3, expected in 0.35) moves allocation policy from `KVCacheSpec`
+- [#61452](https://github.com/vllm-project/vllm/pull/61452) (in 0.35.0) moves allocation policy from `KVCacheSpec`
   onto the KV cache managers: `FullAttentionSpec` is removed and
   `get_kv_cache_spec()` becomes `get_kv_cache_layer_configs()`. The worker
   supports both: it imports `AttentionSpec` when `FullAttentionSpec` is gone
@@ -130,6 +129,15 @@ Qwen3.5 and Gemma-4 image requests worked on both, and `prompt_logprobs` is
 still rejected (400, or 500 under the Rust frontend). Qwen3.5-2B MTP with
 prefix caching hit a repeated 2.3k-token prompt in 0.29 s (14.2 s cold) with
 76% acceptance on rc4.
+
+vLLM 0.35.0 (tag `4cc0dd4cb`, not yet on PyPI) includes #61452, #63830,
+#69814, #68976 and #69865 and needs `torchvision==0.29.2` (0.29.0 fails to
+resolve) and `transformers >= 5.16.1, < 5.26`. With the image's pins otherwise
+unchanged, the smoke test passed on both frontends with every output and
+logprobs hash unchanged and throughput at or above the baseline. Qwen3.5 and
+Gemma-4 image requests worked under the Rust frontend, where
+`prompt_logprobs` now returns 200 with null scores (#69865); the Python
+frontend still rejects it with 400.
 
 The copies track vLLM-side formats the plugin consumes. Since 0.33.0 the
 grammar bitmask gives each structured-output request a fixed block of
@@ -1071,8 +1079,8 @@ integration is released or supports the current vLLM.
   alternated on the same host. Another difference:
   `validate_request` is called only by the Python frontend, so
   `prompt_logprobs` fails with HTTP 500 instead of 400. On main since
-  [#69865](https://github.com/vllm-project/vllm/pull/69865) (expected in
-  0.35) the request succeeds with `"prompt_logprobs": [null]` instead, and
+  [#69865](https://github.com/vllm-project/vllm/pull/69865) (in 0.35.0) the
+  request succeeds with `"prompt_logprobs": [null]` instead, and
   `echo` with `logprobs` returns `null` for every prompt token: the client
   gets no error and no scores.
   [#67623](https://github.com/vllm-project/vllm/pull/67623) (open) runs the
