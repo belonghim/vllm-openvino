@@ -709,6 +709,11 @@ decode. Where the time goes, so tuning effort is not spent in the wrong place:
   LFM2.5-8B-A1B (c128: 230-290 / 430-460 ms steps, sampling 4 / 5-6 ms).
   Only Qwen2.5-Coder-0.5B at c128 spends 7% outside `infer` (sampling
   6-7.5 ms of 88-97 ms, half of it the `argmax` over 128 x 152k logits).
+  Async scheduling overlaps nothing here: the UniProcExecutor runs the worker
+  inline unless it returns an `AsyncModelRunnerOutput`, so scheduling and
+  output processing are serial with `infer`. They are too small to move to a
+  worker thread: 0.2 / 0.5 / 0.8 ms of 15 / 23 / 49 ms steps at 1 / 16 / 64
+  greedy requests on Qwen2.5-Coder-0.5B, 1.8 of 150 ms on Qwen3-1.7B at 64.
 - **Infer calls pass `share_outputs=True`.** The Python `InferRequest.infer`
   copies every output by default, and the runner reads outputs through
   `get_tensor` anyway: 128 x 152k logits took 25 ms to copy. Skipping the copy
