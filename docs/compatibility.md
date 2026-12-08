@@ -854,7 +854,8 @@ decode. Where the time goes, so tuning effort is not spent in the wrong place:
 
   Single-stream decode is unchanged. It is a trade, not removed waste: the
   output changes, and gemma-4-26B-A4B, already the model the dense
-  quantization costs most, loses more. Not reported upstream.
+  quantization costs most, loses more. openvinotoolkit/openvino#40837 asks whether the `u3`
+  restriction is intended.
 - **Other CPU compile properties** (Qwen3-1.7B, concurrency 1/8) are best at
   OpenVINO's defaults: `INFERENCE_PRECISION` (already bf16), `ENABLE_CPU_PINNING`
   (already on). `ENABLE_HYPER_THREADING=false` cost 13% at concurrency 8 and
