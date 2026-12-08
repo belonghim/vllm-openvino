@@ -1,7 +1,7 @@
 # Checks the runner's model-free logic against brute-force references: the
 # grammar bitmask row mapping, embedding runs, Hybrid-PA dependency waves and
 # draft verification (greedy, and speculative sampling reproducing the target
-# distribution). Run inside the image with the source mounted; smoke-test.sh
+# distribution) and the fast sampler's seeded draws. Run inside the image with the source mounted; smoke-test.sh
 # does so.
 import sys
 from types import SimpleNamespace as NS
@@ -148,6 +148,43 @@ check("speculative sampling follows p, one-hot draft",
 # q covers a shorter draft vocabulary than p, as the MTP draft lm_head does.
 check("speculative sampling follows p, sampled draft",
       sampled_first_token_error(torch.tensor([0.5, 0.1, 0.3, 0.1])) < 0.02)
+
+def fast_sampler_mismatches(k, p, ties):
+    """Seeded tokens that differ between FAST_SAMPLER=1 and 0."""
+    from vllm_openvino.sampler import OpenVINOSampler, SamplingMetadata
+    batch, vocab = 24, 8192
+    generator = torch.Generator().manual_seed(2)
+    logits = torch.randn(batch, vocab, generator=generator) * 3
+    if ties:  # at the top-k boundary, as from low-precision lm_heads
+        logits = (logits * 2).round() / 2
+    temp = torch.full((batch, ), 0.7)
+    temp[::5] = 0.0
+    k = None if k is None else torch.randint(
+        1, 60, (batch, ), generator=generator, dtype=torch.int32)
+    if p is not None:
+        p = torch.rand(batch, generator=generator) * 0.85 + 0.1
+    tokens = []
+    for fast in (True, False):
+        sampler = OpenVINOSampler()
+        sampler.fast = fast
+        tokens.append(sampler(logits.clone(), SamplingMetadata(
+            temperature=temp, all_greedy=False, all_random=False, top_p=p,
+            top_k=k, generators={i: torch.Generator().manual_seed(i)
+                                 for i in range(batch)},
+            max_num_logprobs=None, no_penalties=True, prompt_token_ids=None,
+            frequency_penalties=torch.zeros(batch),
+            presence_penalties=torch.zeros(batch),
+            repetition_penalties=torch.ones(batch),
+            output_token_ids=[[] for _ in range(batch)],
+            allowed_token_ids_mask=None, bad_words_token_ids={},
+            logit_bias={}, min_tokens={}, min_p=None)).sampled_token_ids)
+    return int((tokens[0] != tokens[1]).sum())
+
+
+check("fast sampler draws, top-k/top-p", all(
+    fast_sampler_mismatches(k, p, ties) == 0
+    for k, p in ((True, True), (True, None), (None, True))
+    for ties in (False, True) if not (k is None and ties)))
 
 print("FAIL: " + ", ".join(failures) if failures else "logic checks passed")
 sys.exit(1 if failures else 0)

@@ -482,6 +482,20 @@ returns after a bare `argmax`, as upstream does.
   is applied only at prompt/output token positions (presence/frequency
   penalties take the dense path). At batch 8, vocab 151,936: top-k+top-p
   17.8 -> 0.9 ms, repetition penalty 3.3 -> 0.3 ms.
+- With top-k, or top-p on every row below 1, the fast path also draws from
+  those candidates (sorted by token id, so a given uniform selects the same
+  token as the full-vocabulary cumsum) instead of scattering them back for a
+  softmax and cumsum over the whole vocabulary. Tokens tied with the k-th
+  value are kept, as the full routines do: bf16 logits tie there on most
+  steps, and falling back to the full sort for them cost ~100 ms per step at
+  batch 64. At 64 concurrent `temperature=0.7, top_k=20, top_p=0.8`
+  requests the sampler went from 18-20 to 5.5 ms per step, and throughput
+  (8 CPUs, alternated) from 928-996 to 1194-1233 tok/s on
+  Qwen2.5-Coder-0.5B and from 198-204 to 209-220 on Qwen3.5-0.8B;
+  single-stream was unchanged. Against `FAST_SAMPLER=0`, seeded draws were
+  identical on float32 logits and with top-k alone; with top-p, tokens inside
+  a tie group at the nucleus boundary can differ because the full sort's
+  order among equal values is arbitrary (12 of 1,920 bf16-rounded draws).
 - Equivalence: 56 cases each (greedy, seeded and unseeded random,
   top-k/top-p, penalties, logprobs, logprob token ids, allowed tokens, bad
   words) gave bit-identical tokens and logprobs against vLLM 0.32's `Sampler`,

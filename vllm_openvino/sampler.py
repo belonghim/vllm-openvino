@@ -14,8 +14,8 @@ the full (batch, vocab) tensor use partial equivalents:
 
 * top-p: upstream sorts the entire vocabulary. Top-k and the nucleus only
   ever keep a handful of tokens, so a partial `topk` over the candidates is
-  enough. Falls back to the full sort when the candidates cannot cover the
-  nucleus or k is large.
+  enough, and the random draw runs over those candidates. Falls back to the
+  full sort when the candidates cannot cover the nucleus or k is large.
 * repetition penalty: upstream builds dense (batch, vocab) bin-count and mask
   tensors every step. Repetition penalty only touches tokens that appeared in
   the prompt or output, so it is applied on those positions only. Batches
@@ -44,6 +44,8 @@ _SAMPLING_EPS = 1e-5
 # Nucleus candidates when no top-k is set. Falls back to the full sort when
 # the top candidates hold less than `p` of the probability mass.
 _NUCLEUS_CANDIDATES = 1024
+# Extra top-k candidates for tokens tied with the k-th value.
+_TIE_CANDIDATES = 32
 
 
 @dataclass
@@ -147,8 +149,21 @@ class OpenVINOSampler:
         logits = logits.div_(temp.unsqueeze(dim=1))
         if md.min_p is not None:
             _apply_min_p(logits, md.min_p)
-        logits = self._apply_top_k_top_p(logits, md.top_k, md.top_p)
-        sampled = _random_sample(logits, md.generators)
+        cand = None
+        # Without top-k, rows with p=1 draw from the whole vocabulary.
+        if self.fast and (md.top_k is not None or
+                          (md.top_p is not None
+                           and not bool((md.top_p >= 1).any()))):
+            cand = _top_k_top_p_candidates(logits, md.top_k, md.top_p)
+        if cand is not None:
+            # Token-id order keeps the cumulative sums, and so the token a
+            # given draw selects, those of the full-vocabulary draw.
+            vals, idx = cand
+            idx, order = idx.sort(dim=-1)
+            sampled = _random_sample(vals.gather(1, order), md.generators, idx)
+        else:
+            logits = self._apply_top_k_top_p(logits, md.top_k, md.top_p)
+            sampled = _random_sample(logits, md.generators)
         if greedy is None:
             return sampled
         return torch.where(md.temperature < _SAMPLING_EPS, greedy, sampled,
@@ -195,7 +210,10 @@ class OpenVINOSampler:
 
 
 def _random_sample(logits: torch.Tensor,
-                   generators: dict[int, torch.Generator]) -> torch.Tensor:
+                   generators: dict[int, torch.Generator],
+                   token_ids: torch.Tensor | None = None) -> torch.Tensor:
+    """Draws a column per row of `logits`; with `token_ids`, the columns are
+    candidates and the token id at the drawn column is returned."""
     seeds = torch.randint(0, 2**31, (logits.shape[0], ), dtype=torch.long)
     for i, gen in generators.items():
         seeds[i] = torch.randint(0, 2**31, (1, ), generator=gen,
@@ -206,8 +224,11 @@ def _random_sample(logits: torch.Tensor,
     generator = torch.Generator()
     for row, seed in enumerate(seeds.tolist()):
         draw[row] = torch.rand(1, generator=generator.manual_seed(seed))
-    return torch.searchsorted(cdf, draw * cdf[:, -1:], right=True).clamp_(
-        max=cdf.shape[-1] - 1).view(-1)
+    sampled = torch.searchsorted(cdf, draw * cdf[:, -1:], right=True).clamp_(
+        max=cdf.shape[-1] - 1)
+    if token_ids is not None:
+        sampled = token_ids.gather(1, sampled)
+    return sampled.view(-1)
 
 
 def _apply_min_tokens(
@@ -279,30 +300,51 @@ def _apply_top_k_top_p_sort(logits: torch.Tensor, k: torch.Tensor | None,
     return logits.scatter_(dim=-1, index=logits_idx, src=logits_sort)
 
 
-def _apply_top_k_top_p_partial(logits: torch.Tensor, k: torch.Tensor | None,
-                               p: torch.Tensor) -> torch.Tensor | None:
+def _top_k_top_p_candidates(
+        logits: torch.Tensor, k: torch.Tensor | None, p: torch.Tensor | None
+) -> tuple[torch.Tensor, torch.Tensor] | None:
+    """(values, token ids) of the top candidates, -inf where top-k/top-p drop
+    them. Rows with p=1 and no top-k are left unfiltered over the candidates
+    only. None when the full-vocabulary routines are needed."""
     vocab_size = logits.shape[1]
     num_cand = (min(int(k.max()), vocab_size) if k is not None
                 else _NUCLEUS_CANDIDATES)
     if num_cand * 4 >= vocab_size:
         return None
 
-    vals, idx = logits.topk(num_cand, dim=-1)
-    if k is not None:
-        beyond_k = (torch.arange(num_cand)[None, :] >= k.long()[:, None])
-        vals.masked_fill_(beyond_k, -float("inf"))
-        probs = vals.softmax(dim=-1)
-    else:
+    if k is None:
+        vals, idx = logits.topk(num_cand, dim=-1)
         probs = (vals - logits.logsumexp(dim=-1, keepdim=True)).exp()
         if bool(((probs.sum(dim=-1) < p) & (p < 1)).any()):
             return None
+    else:
+        # The full routines keep every token tied with the k-th value; with
+        # bf16 logits most steps have such ties.
+        vals, idx = logits.topk(min(num_cand + _TIE_CANDIDATES, vocab_size),
+                                dim=-1)
+        kth = vals.gather(1, k.long()[:, None] - 1)
+        if bool((vals[:, -1:] == kth).any()):
+            return None
+        vals.masked_fill_(vals < kth, -float("inf"))
+        if p is None:
+            return vals, idx
+        probs = vals.softmax(dim=-1)
 
     # A token is dropped once the mass ranked above it already reaches p.
     above = probs.cumsum(dim=-1) - probs
-    unfiltered = p >= 1
-    drop = (above >= p[:, None]) & ~unfiltered[:, None]
+    drop = (above >= p[:, None]) & (p < 1)[:, None]
     drop[:, 0] = False
     vals.masked_fill_(drop, -float("inf"))
+    return vals, idx
+
+
+def _apply_top_k_top_p_partial(logits: torch.Tensor, k: torch.Tensor | None,
+                               p: torch.Tensor) -> torch.Tensor | None:
+    cand = _top_k_top_p_candidates(logits, k, p)
+    if cand is None:
+        return None
+    vals, idx = cand
+    unfiltered = p >= 1
     # Without top-k, rows with p=1 keep the whole vocabulary.
     keep_rows = (logits.clone() if k is None and bool(unfiltered.any())
                  else None)
