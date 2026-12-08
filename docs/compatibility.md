@@ -603,7 +603,11 @@ OpenVINO GenAI's MTP strategy (`mtp_model_transforms.cpp`):
 - Requests that cannot take drafts (same rules as n-gram) skip the MTP layer.
   Sampled requests draw each draft from the sampler's distribution over the
   draft logits (top-k clamped to the draft vocabulary) and keep it as q for
-  verification.
+  verification. This is vLLM's `draft_sample_method="probabilistic"` whatever
+  the option says; `draft_temperature_scale`
+  ([#72219](https://github.com/vllm-project/vllm/pull/72219), main after
+  0.35.0) is rejected at startup. Both change acceptance only, not the output
+  distribution.
 
 The full lm_head (248,320 x 2,048 u8, 508 MB on Qwen3.5-2B) made a k=1 draft
 step 18 ms against 49 ms for the main model. The draft lm_head keeps token

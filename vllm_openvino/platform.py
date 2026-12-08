@@ -341,6 +341,13 @@ class OpenVinoPlatform(Platform):
                 raise ValueError(
                     "mtp speculative decoding needs a Hybrid-PA IR that ships "
                     "openvino_mtp_model.xml (Qwen3.5/3.6 exports).")
+            # vLLM > 0.35 accepts it for mtp; the drafter samples at the
+            # target temperature and would ignore it.
+            if getattr(speculative_config, "draft_temperature_scale",
+                       None) is not None:
+                raise ValueError(
+                    "OpenVINO does not support draft_temperature_scale; MTP "
+                    "drafts for sampled requests use the target temperature.")
         if speculative_config is not None:
             # Drafts go back to the scheduler through take_draft_token_ids,
             # which needs synchronous scheduling; async scheduling sends -1
