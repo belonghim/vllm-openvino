@@ -26,6 +26,16 @@ class MtpProposer:
         self.model = model
         self._max_ctx = np.zeros((), dtype=np.int32)
         self._max_ctx_ov = ov.Tensor(self._max_ctx, shared_memory=True)
+        compiled = model.ov_mtp_compiled
+        # Qwen4 chains its drafts on the hyper-connection streams
+        # (next_hidden_states), not on the lm_head input.
+        self._chain_hidden = next(
+            (name for out in compiled.outputs for name in out.get_names()
+             if name == "next_hidden_states"), "last_hidden_state")
+        # M-RoPE MTP heads (Qwen4) take [4, n] positions; the runner sets
+        # mrope_rows(batch_row, start, n) -> rows 1-3 for them.
+        self._mrope = compiled.input("position_ids").get_partial_shape().rank.get_length() == 2
+        self.mrope_rows = None
 
     def propose(
         self,
@@ -35,6 +45,7 @@ class MtpProposer:
         block_size: int,
         sampling_metadata,
         random_rows: set[int],
+        index_caches: list[tuple[str, ov.Tensor]] | None = None,
     ) -> tuple[list[list[int]], list[list[torch.Tensor]]]:
         """spans: per drafting request (InputBatch row, positions committed
         before this step, positions committed in this step, row of its first
@@ -67,6 +78,8 @@ class MtpProposer:
             num_new=[spans[i][2] for i in catch_up],
             block_tables=[spans[i][5] for i in catch_up],
             kv_cache=kv_cache,
+            batch_rows=[spans[i][0] for i in catch_up],
+            index_caches=index_caches,
         )
 
         # (span, next position, row in the last MTP output) of requests that
@@ -95,6 +108,8 @@ class MtpProposer:
                 num_new=[1] * len(chain),
                 block_tables=[spans[i][5] for i, *_ in chain],
                 kv_cache=kv_cache,
+                batch_rows=[spans[i][0] for i, *_ in chain],
+                index_caches=index_caches,
             )
             tokens, probs = self._next_tokens(
                 logits, [spans[i][0] for i, *_ in chain], sampling_metadata,
@@ -144,6 +159,8 @@ class MtpProposer:
                past_lens: list[int], num_new: list[int],
                block_tables: list[list[int]],
                kv_cache: tuple[ov.Tensor, ov.Tensor],
+               batch_rows: list[int],
+               index_caches: list[tuple[str, ov.Tensor]] | None = None,
                ) -> tuple[np.ndarray, np.ndarray]:
         """One MTP step over several requests; returns the logits of each
         request's last position and the MTP hidden states of those rows."""
@@ -151,6 +168,11 @@ class MtpProposer:
         subsequence_begins = np.concatenate(([0], ends)).astype(np.int32)
         positions = np.concatenate([
             np.arange(past, past + n) for past, n in zip(past_lens, num_new)])
+        if self._mrope:
+            positions = np.concatenate([positions[None], np.concatenate([
+                self.mrope_rows(row, past, n)
+                for row, past, n in zip(batch_rows, past_lens, num_new)],
+                axis=1)])
         block_counts = [len(blocks) for blocks in block_tables]
         self._max_ctx[()] = max(p + n for p, n in zip(past_lens, num_new))
         request = self.model.mtp_request
@@ -167,8 +189,9 @@ class MtpProposer:
             "sampled_tokens_indices": (ends - 1).astype(np.int64),
             "key_cache.0": kv_cache[0],
             "value_cache.0": kv_cache[1],
+            **dict(index_caches or []),
         }, share_outputs=True)
         logits = request.get_tensor("logits").data
-        mtp_hidden = request.get_tensor("last_hidden_state").data
+        mtp_hidden = request.get_tensor(self._chain_hidden).data
         return (logits.reshape(len(num_new), -1),
                 mtp_hidden[ends - 1])

@@ -10,8 +10,7 @@ from vllm.logger import init_logger
 from vllm.platforms.interface import Platform, PlatformEnum
 
 import vllm_openvino.envs as envs
-from vllm_openvino.utils import (NGRAM_EMBEDDINGS_IR,
-                                 canonical_vllm_cache_dtype,
+from vllm_openvino.utils import (canonical_vllm_cache_dtype,
                                  cpu_thread_limit,
                                  detect_cgroup_memory_limit,
                                  detect_memory_limit,
@@ -344,11 +343,7 @@ class OpenVinoPlatform(Platform):
                                    / "openvino_mtp_model.xml").exists()):
                 raise ValueError(
                     "mtp speculative decoding needs a Hybrid-PA IR that ships "
-                    "openvino_mtp_model.xml (Qwen3.5/3.6 exports).")
-            if (Path(model_config.model) / NGRAM_EMBEDDINGS_IR).exists():
-                raise ValueError(
-                    "mtp speculative decoding is not supported on Qwen4 "
-                    "(n-gram embedding) exports yet.")
+                    "openvino_mtp_model.xml (Qwen3.5/3.6/4 exports).")
             # vLLM > 0.35 accepts it for mtp; the drafter samples at the
             # target temperature and would ignore it.
             if getattr(speculative_config, "draft_temperature_scale",

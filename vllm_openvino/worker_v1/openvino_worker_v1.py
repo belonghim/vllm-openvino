@@ -60,6 +60,7 @@ str_to_torch_type: dict[str, torch.dtype] = {
 # Bigger maximum-size dummies (Qwen3.5: 16k tokens) need a quadratic merger
 # mask far beyond realistic images and are skipped.
 IMAGE_WARMUP_MAX_TOKENS = 2048
+MTP_CACHE_PREFIX = "mtp/"
 
 
 class OpenVINOWorkerV1(WorkerBase):
@@ -222,6 +223,15 @@ class OpenVINOWorkerV1(WorkerBase):
         # block table, so vLLM budgets its pages with the main layers'.
         self.model_runner.num_main_kv_layers = len(new_key_cache_config)
         if model.ov_mtp_compiled is not None:
+            # The MTP layer's indexer caches share the block table too; the
+            # prefix keeps their input names apart from the main model's.
+            self.index_cache_config += [
+                (MTP_CACHE_PREFIX + port.get_any_name(), port.get_partial_shape(),
+                 port.get_element_type().to_string())
+                for port in model.ov_mtp_compiled.inputs
+                if port.get_any_name().startswith(INDEX_CACHES)]
+            self._index_block_bytes = OpenVINOCacheEngine.get_index_cache_block_size(
+                self.index_cache_config)
             for name, config in (("key_cache.0", new_key_cache_config),
                                  ("value_cache.0", new_value_cache_config)):
                 port = model.ov_mtp_compiled.input(name)
@@ -346,7 +356,7 @@ class OpenVINOWorkerV1(WorkerBase):
             index_cache_config=self.index_cache_config,
         )
         self.kv_cache = self.cache_engine.kv_cache
-        self.model_runner.index_caches = self.cache_engine.index_cache
+        self._set_index_caches(self.cache_engine.index_cache)
         self.model_runner.kv_caches = self.kv_cache
         self.model_runner.ssm_caches = self.cache_engine.ssm_cache
         self.model_runner.conv_caches = self.cache_engine.conv_cache
@@ -355,6 +365,14 @@ class OpenVINOWorkerV1(WorkerBase):
 
         if self.kv_cache is None:
             raise RuntimeError("kv_cache was not initialized by _init_cache_engine")
+
+    def _set_index_caches(self, caches: list[tuple[str, ov.Tensor]]) -> None:
+        runner = self.model_runner
+        runner.index_caches = [(name, t) for name, t in caches
+                               if not name.startswith(MTP_CACHE_PREFIX)]
+        runner.mtp_index_caches = [(name[len(MTP_CACHE_PREFIX):], t)
+                                   for name, t in caches
+                                   if name.startswith(MTP_CACHE_PREFIX)]
 
     def get_model(self) -> nn.Module:
         return self.model_runner.get_model()
@@ -744,7 +762,8 @@ class OpenVINOWorkerV1(WorkerBase):
         runner.kv_caches = engine.kv_cache
         runner.ssm_caches = engine.ssm_cache
         runner.conv_caches = engine.conv_cache
-        runner.index_caches = engine.index_cache
+        prev_mtp_index = runner.mtp_index_caches
+        self._set_index_caches(engine.index_cache)
         runner.block_size = engine.block_size
         if not self._la_state_bytes:
             runner._conv_slot_free = [0]
@@ -760,6 +779,7 @@ class OpenVINOWorkerV1(WorkerBase):
             runner.kv_caches, runner.ssm_caches, runner.conv_caches = (
                 prev_kv, prev_ssm, prev_conv)
             runner.index_caches = prev_index
+            runner.mtp_index_caches = prev_mtp_index
             runner.block_size = prev_block_size
             runner._conv_slot_free = prev_free_slots
             del engine  # release the throwaway cache before the measurement

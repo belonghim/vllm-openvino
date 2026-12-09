@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 # ruff: noqa: SIM117
+import json
 import operator
 import os
 import re
@@ -257,12 +258,22 @@ def prepare_mtp_models(model: ov.Model, mtp_model: ov.Model,
     logit, None when the draft covers the whole vocabulary."""
     lm_head, _ = find_llm_matmul(model)
     hidden = lm_head.input_value(0).get_node().input_value(0)
+    if model.has_rt_info("mtp_hidden_states"):
+        # Qwen4: the MTP head reads the hyper-connection streams before the
+        # final mixer, which the export names in rt_info (as GenAI reads it).
+        producer = json.loads(model.get_rt_info("mtp_hidden_states").astype(str))
+        hidden = next(op for op in model.get_ops()
+                      if op.get_friendly_name() == producer["producer"]
+                      ).output(producer["output_index"])
     hidden_result = ov.opset8.result(hidden)
     hidden_result.output(0).get_tensor().set_names({"last_hidden_state"})
     model.add_results([hidden_result])
 
     indices = _sampled_tokens_indices()
-    mtp_hidden = mtp_model.output(0).get_node().input_value(0)
+    mtp_hidden = next(
+        (out for out in mtp_model.outputs
+         if "last_hidden_state" in out.get_names()),
+        mtp_model.output(0)).get_node().input_value(0)
     gathered = ov.opset8.gather(
         mtp_hidden, indices, ov.op.Constant(ov.Type.i64, ov.Shape([1]), [0]))
     weight = lm_head.input_value(1)

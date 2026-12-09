@@ -131,6 +131,7 @@ class OpenVINOModelRunnerV1:
         self.ssm_caches: list[ov.Tensor] = []
         self.conv_caches: list[ov.Tensor] = []
         self.index_caches: list[tuple[str, ov.Tensor]] = []
+        self.mtp_index_caches: list[tuple[str, ov.Tensor]] = []
         self.block_size: int = 0
 
         # Pre-allocated fixed-size buffers for _prepare_inputs (avoids per-call allocation)
@@ -359,6 +360,7 @@ class OpenVINOModelRunnerV1:
         if self._use_mtp:
             from vllm_openvino.worker_v1.mtp_proposer import MtpProposer
             self.drafter = MtpProposer(self.vllm_config, self.model)
+            self.drafter.mrope_rows = self._mrope_rows
 
     def get_model(self) -> nn.Module:
         return self.model
@@ -488,10 +490,23 @@ class OpenVINOModelRunnerV1:
             embed_offset += end - start
         return runs
 
+    def _mrope_rows(self, req_index: int, start: int, n: int) -> np.ndarray:
+        out = np.empty((3, n), dtype=np.int64)
+        self._write_mrope_positions(
+            self.input_batch.req_ids[req_index], out, start, start + n)
+        return out
+
     def _fill_mrope_positions(
         self, req_id: str, pos_idx: int, num_computed: int, num_tokens_total: int,
     ) -> None:
-        out = self._mrope_buf[-3:, pos_idx:pos_idx + num_tokens_total - num_computed]
+        self._write_mrope_positions(
+            req_id,
+            self._mrope_buf[-3:, pos_idx:pos_idx + num_tokens_total - num_computed],
+            num_computed, num_tokens_total)
+
+    def _write_mrope_positions(
+        self, req_id: str, out: np.ndarray, num_computed: int, num_tokens_total: int,
+    ) -> None:
         state = self._mrope_by_req.get(req_id)
         if state is None:
             out[:] = self._position_range_buf[num_computed:num_tokens_total]
@@ -1008,7 +1023,8 @@ class OpenVINOModelRunnerV1:
             spans, self.input_batch.token_ids_cpu,
             self.kv_caches[self.num_main_kv_layers],
             self.block_size // self._kv_blocks_per_block,
-            self.input_batch.sampling_metadata, random_rows)
+            self.input_batch.sampling_metadata, random_rows,
+            self.mtp_index_caches)
         drafts = dict(zip(drafting, draft_lists))
         for req_id, probs in zip(drafting, prob_lists):
             if probs:

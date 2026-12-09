@@ -78,7 +78,7 @@ podman run --replace -d --name vllm-server -p 8080:8080 --cpus=8 --memory=16g \
 - **speculative decoding은 동기 스케줄링에 의존한다** — ngram·MTP 모두 draft를 `take_draft_token_ids`로 돌려주므로 platform이 `async_scheduling`을 끈다. 켜지면 scheduler가 draft 대신 `-1`을 보낸다. sampled 요청의 MTP draft는 q를 함께 보관해 검증에 쓴다.
 - **Qwen4 indexer cache는 KV block table을 공유한다** — `PagedQSAIndexer`의 cache 3종(`index_key_cache`, `index_block_rope_cache`, `block_index_keys_cache`)은 KV와 같은 블록 번호로 접근하므로, 바이트를 attention page에 넣고 KV 블록 수만큼 할당한다. 빠지면 풀이 예산보다 커지거나 블록 번호가 cache 밖을 가리킨다.
 - **n-gram embedding은 토큰마다 직전 두 토큰으로 만든다** — 프롬프트 앞은 EOS로 채운다(GenAI `qwen4_exp`). chunk·preemption·draft 위치가 바뀌어도 `token_ids_cpu`에서 다시 계산하므로 별도 state를 두지 않는다.
-- **MTP는 추가 KV 레이어에 의존한다** — MTP KV는 메인 레이어 뒤의 레이어라 메인 모델에는 `kv_caches[:num_main_kv_layers]`만 넘긴다.
+- **MTP는 추가 KV 레이어에 의존한다** — MTP KV는 메인 레이어 뒤의 레이어라 메인 모델에는 `kv_caches[:num_main_kv_layers]`만 넘긴다. Qwen4 MTP의 indexer cache는 이름이 메인과 겹치므로 `mtp/` 접두사로 구분해 MTP 요청에만 넘기고, MTP 입력 hidden은 lm_head 입력이 아니라 rt_info `mtp_hidden_states`가 가리키는 노드다.
 - **gather-before-matmul 때문에 `prompt_logprobs`는 미지원이다** — logits는 샘플링 위치에서만 계산되므로 `validate_request`가 400으로 거부한다.
 - **서빙 경로는 IR로 판정한다** — `ReadValue`의 `variable_id`에 `ssm`/`conv`가 있으면 Hybrid-PA, 그 외 SDPA 모델은 PA(stateful KV export와 Gemma-4 포함), SDPA와 SparseAttention이 모두 없으면 거부. 단순한 `ReadValue`+SDPA 조합으로 판정하지 않는다.
 - **KV 풀은 VmRSS가 아니라 EngineCore anon RSS로 산정한다** — VmRSS에는 회수 가능한 mmap 가중치가 들어 있다. 측정 전 warmup이 실제 최대 prefill(+더미 이미지)을 돌려야 baseline이 맞다. warmup을 줄이면 풀이 커져 가득 찼을 때 OOM이 난다.

@@ -273,13 +273,21 @@ Measured on the int4 IR (8 CPUs, 64 GiB, OpenVINO `2027.0.0.dev20261208`):
   logprobs of a near-tie moved by up to 0.8 nats between the 2048-token chunk,
   a prefix hit and 256-token chunks, where the dense Qwen3.5 moves by 0.07.
   With 256-token chunks hit and cold were bit-identical.
+- That variation does not cost accuracy: on 30 prompts of 3.7-4.8k tokens,
+  each asking for 3 of 230-300 vault passwords with similar numbers, 2048- and
+  256-token chunks and GenAI all answered 90/90, and the 2048-token chunk
+  gave GenAI's text on all 30 (256-token chunks on 29).
 - After a preemption, 4 concurrent 1.2k-token prompts listed all 60 of their
   passwords.
 - EngineCore anon RSS 21.7-22.3 GiB: the 20.8 GB n-gram table stays
   memory-mapped. A conv/SSM checkpoint is 33.6 MB (bf16), so 256-token
   blocks cost 38.5 MB.
+- 32 GiB is enough: with `--language-model-only` the pool is 6.94 GB (49k
+  tokens), and with 70% of it filled, leaving 4.1 GB of page cache for the
+  mapped files, decode stayed at 12.4-12.8 tok/s, since each step reads only a
+  few rows of the n-gram table.
 - Cold prefill 86 tok/s (3.8k tokens), decode 12.4 tok/s single and 12.8 at
-  3.8k context, against GenAI's 78 and 13. MTP is rejected for now.
+  3.8k context, against GenAI's 78 and 13. MTP: see MTP Speculative Decoding.
 - The model mixes Japanese and Chinese into Korean answers; GenAI gives the
   same tokens.
 
@@ -610,7 +618,7 @@ prefill (17.5 without speculation), 138 of 152 drafts accepted.
 
 ## MTP Speculative Decoding
 
-Qwen3.5/3.6 exports ship `openvino_mtp_model.xml`, a one-layer
+Qwen3.5/3.6/4 exports ship `openvino_mtp_model.xml`, a one-layer
 multi-token-prediction head, and `--speculative-config
 '{"method":"mtp","num_speculative_tokens":1}'` drafts with it, following
 OpenVINO GenAI's MTP strategy (`mtp_model_transforms.cpp`):
@@ -723,6 +731,27 @@ single streams lose about 2% to the 6.8k extra rows. Verifying two tokens costs 
 step on the MoE model against ~1.05x on the dense one, so concurrency erases
 the gain sooner there. Use k=1 for mixed load; k=2 helps a single stream and
 loses at 8 concurrent requests.
+
+Qwen4-35B-A3B's MTP head differs in three ways, all following GenAI. It
+reads the 8192-wide hyper-connection streams before the final mixer instead
+of the lm_head input; the main model names that node in its
+`mtp_hidden_states` rt_info, and the loader exports it as
+`last_hidden_state`. It chains further drafts on its own
+`next_hidden_states` output. Its layer is sparse attention too, so its three
+indexer caches join the main ones on the block table, and it takes
+`[4, n]` M-RoPE positions from the runner's M-RoPE rows at the main
+model's positions. Measured (64 GiB, `--max-num-seqs 4`, 4 English/code/Korean
+prompts, 256 tokens; tok/s):
+
+| Qwen4-35B-A3B-int4 | 1 greedy | 1 sampled | 4 greedy | acceptance |
+|---|---|---|---|---|
+| no speculation | 11.9-13.0 | 12.8-12.9 | 20.6 | - |
+| k=1 | 13.1-15.8 | 14.9 | 23.7 | 0.76 |
+| k=2 | 10.5-16.2 | 13.8-14.9 | 21.5 | 0.77, 0.36 |
+
+Greedy output first diverged from the non-speculative run at near-ties
+("Is"/"is"), as two-token verify steps change the numerics. An image
+request under MTP described the image correctly.
 
 Gemma-4 MTP is not supported. Its drafter is a separate 4-layer model
 (`google/gemma-4-*-it-assistant`) whose attention layers have only Q
