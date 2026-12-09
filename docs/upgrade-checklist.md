@@ -105,7 +105,10 @@ IMAGE=vllm-openvino:next ./scripts/smoke-test.sh
 Changed hashes are expected; read the changed outputs before
 `--update-baseline`, and commit the new pin and baseline together. Also
 re-check LFM2.5-8B-A1B prefill TTFT (480-510 tok/s for a 2.3k-token prompt at
-8 CPUs on 2026.5.0). The index keeps about six months of nightlies, so bump
+8 CPUs on 2026.5.0) and run `./scripts/genai-compare.sh`, which installs the
+matching GenAI nightly and runs the same workload on both: the plugin should
+stay within 5% of GenAI on decode and 8 concurrent requests (Comparison with
+OpenVINO GenAI in `compatibility.md`). The index keeps about six months of nightlies, so bump
 before the pinned one is dropped or the image can no longer be rebuilt.
 `pyproject.toml`'s floor stays at the oldest release the plugin code works
 with; raise it only when the code needs a newer OpenVINO.

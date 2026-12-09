@@ -992,6 +992,39 @@ decode. Where the time goes, so tuning effort is not spent in the wrong place:
   effect there. N-gram (k=4) still cut copy-heavy single-stream decode from
   44.4 to 31.1 ms/tok.
 
+## Comparison with OpenVINO GenAI
+
+`scripts/genai-compare.sh` runs one workload through the plugin's API and
+through GenAI's `ContinuousBatchingPipeline` (the pipeline this plugin
+follows) on the same IR, in the same image and OpenVINO build, each with
+`--cpus=8 --memory=16g`: raw prompts, greedy, `ignore_eos`, no repetition
+penalty. Prefill is a ~2k-token prompt, decode a single 256-token stream,
+c8 the aggregate of 8 concurrent 128-token requests. The plugin is timed at
+the HTTP client, GenAI by its own `perf_metrics`. OpenVINO and GenAI
+`2027.0.0.dev20261208`, tok/s, plugin / GenAI:
+
+| | prefill | decode | c8 |
+|---|---|---|---|
+| Qwen3-1.7B-int4 (PA) | 814-822 / 829-836 | 30.0-30.7 / 30.5-31.1 | 210-211 / 218-220 |
+| Qwen3.5-0.8B-int4 (Hybrid-PA) | 368-369 / 337-348 | 52.8-54.0 / 55.4-55.5 | 192-198 / 191-195 |
+| LFM2.5-8B-A1B-int4 (Hybrid-PA, MoE) | 579 / 581 | 33.1 / 34.2 | 90 / 94 |
+
+The two are at parity, as expected from the same CPU kernels: the plugin
+is 1-4% behind on decode, which is the API server (about 1 ms per token of
+scheduling, detokenizing and streaming that GenAI's in-process number does
+not have), and 6-9% ahead on Qwen3.5 prefill. Parity is the target; a gap
+beyond 5% on decode or c8 after an OpenVINO or vLLM bump is a regression to
+explain. Two things made GenAI look different before they were fixed in the
+script:
+
+- GenAI does not read the cgroup CPU quota. Without
+  `INFERENCE_NUM_THREADS=8` its LFM2.5-8B-A1B c8 was 65 tok/s instead of 93;
+  the plugin caps the threads itself.
+- vLLM applies `repetition_penalty` from `generation_config.json` (1.05 on
+  LFM2.5-8B-A1B) and a fresh GenAI `GenerationConfig` does not. The texts
+  then differ, and on a MoE model the text decides how many experts a step
+  reads: c8 was 83 against 93 until the request set the penalty to 1.0.
+
 ## Comparison with OVMS and vLLM's CPU Backend
 
 Same host, `--cpus=8 --memory=16g`, same client (chat completions, greedy,

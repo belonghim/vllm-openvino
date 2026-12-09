@@ -112,7 +112,7 @@ Sampling runs in the plugin's CPU sampler, which gives the same tokens and logpr
 
 ### Benchmarking
 
-`./scripts/smoke-test.sh` is the regression check (see `docs/upgrade-checklist.md`). `./scripts/benchmark.sh <model_path> [num_requests]` runs a warmed-up benchmark against the local endpoint. `./scripts/socket-experiment.sh <model_name> [seconds]` compares single-socket and split CPU sets.
+`./scripts/smoke-test.sh` is the regression check (see `docs/upgrade-checklist.md`). `./scripts/benchmark.sh <model_path> [num_requests]` runs a warmed-up benchmark against the local endpoint. `./scripts/socket-experiment.sh <model_name> [seconds]` compares single-socket and split CPU sets. `./scripts/genai-compare.sh [model ...]` runs the same workload through OpenVINO GenAI's continuous batching on the same IR and OpenVINO build; the two are at parity (Qwen3-1.7B decode 30.0-30.7 against 30.5-31.1 tok/s, 8 concurrent 211 against 219), see `docs/compatibility.md` ("Comparison with OpenVINO GenAI").
 
 ## Serving Modes
 
