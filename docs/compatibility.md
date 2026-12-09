@@ -781,6 +781,11 @@ decode. Where the time goes, so tuning effort is not spent in the wrong place:
   LFM2.5-8B-A1B (c128: 230-290 / 430-460 ms steps, sampling 4 / 5-6 ms).
   Only Qwen2.5-Coder-0.5B at c128 spends 7% outside `infer` (sampling
   6-7.5 ms of 88-97 ms, half of it the `argmax` over 128 x 152k logits).
+  Greedy argmax runs in numpy: its SIMD reduction on one thread beat torch's
+  on eight (128 x 152k: 2.7-3.5 vs 3.4 ms; 16 rows: 0.1-0.2 vs 0.4 ms; one
+  row: 0.008 vs 0.096 ms) with the same tie and NaN order. Splitting rows
+  over 8 threads reached 2.05 ms (38 GB/s, near this host's read ceiling) and
+  was not worth a thread pool for at most 1.5% of a step.
   Async scheduling overlaps nothing here: the UniProcExecutor runs the worker
   inline unless it returns an `AsyncModelRunnerOutput`, so scheduling and
   output processing are serial with `infer`. They are too small to move to a

@@ -139,7 +139,8 @@ class OpenVINOSampler:
                 md: SamplingMetadata) -> torch.Tensor:
         greedy = None
         if not md.all_random:
-            greedy = logits.argmax(dim=-1).view(-1)
+            # numpy's SIMD argmax beats torch's multithreaded one; same ties.
+            greedy = torch.from_numpy(logits.numpy().argmax(-1))
             if md.all_greedy:
                 return greedy
 

@@ -875,7 +875,7 @@ class OpenVINOModelRunnerV1:
         argmax of the logits row and a random one follows random_probs.
         """
         req_ids = self.input_batch.req_ids
-        target = logits.argmax(dim=-1).tolist()
+        target = logits.numpy().argmax(-1).tolist()
         sampled: list = [None] * len(req_ids)
         last_rows = []
         row = 0

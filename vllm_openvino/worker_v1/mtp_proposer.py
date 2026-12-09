@@ -130,8 +130,8 @@ class MtpProposer:
         target can verify the draft against it. Draft logits of a reduced
         vocabulary map back to token ids through ``mtp_draft_ids``, and q
         is spread over token ids."""
+        tokens = torch.from_numpy(logits.argmax(-1))
         logits = torch.from_numpy(logits)
-        tokens = logits.argmax(-1)
         probs: list[torch.Tensor | None] = [None] * len(tokens)
         sel = [n for n, row in enumerate(batch_rows) if row in random_rows]
         if sel:
