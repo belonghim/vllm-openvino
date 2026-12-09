@@ -474,9 +474,15 @@ returns after a bare `argmax`, as upstream does.
   scales with `(batch, vocab)`: top-k/top-p takes a partial `topk` over
   `max(k)` candidates (1024 when only `top_p` is set) and falls back to the
   full sort when they hold less than `p` of the mass; the repetition penalty
-  is applied only at prompt/output token positions (presence/frequency
-  penalties take the dense path). At batch 8, vocab 151,936: top-k+top-p
-  17.8 -> 0.9 ms, repetition penalty 3.3 -> 0.3 ms.
+  is applied only at prompt/output token positions and presence/frequency
+  penalties only at output token positions (as vLLM's `CPUPenalties` fast
+  path, but subtracted in two steps like the dense path, so the logits stay
+  bit-identical). At batch 8, vocab 151,936: top-k+top-p 17.8 -> 0.9 ms,
+  repetition penalty 3.3 -> 0.3 ms. With `presence_penalty=1.5` (1k-token
+  prompts, 500 output tokens) the penalty step at batch 16 went from 13 to
+  1.1-2.0 ms (vocab 151,936) and from 23-26 to 2.1-2.7 ms (248,320); 16
+  concurrent sampled requests on Qwen3-1.7B (8 CPUs, alternated) went from
+  235 to 276-281 tok/s.
 - With top-k, or top-p on every row below 1, the fast path also draws from
   those candidates (sorted by token id, so a given uniform selects the same
   token as the full-vocabulary cumsum) instead of scattering them back for a

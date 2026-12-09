@@ -186,5 +186,48 @@ check("fast sampler draws, top-k/top-p", all(
     for k, p in ((True, True), (True, None), (None, True))
     for ties in (False, True) if not (k is None and ties)))
 
+def fast_penalties_equal(presence, frequency, repetition):
+    """Penalized logits bit-identical between FAST_SAMPLER=1 and 0."""
+    from vllm_openvino.sampler import OpenVINOSampler, SamplingMetadata
+    batch, vocab = 6, 4096
+    generator = torch.Generator().manual_seed(3)
+    logits = torch.randn(batch, vocab, generator=generator) * 3
+    logits[0, :8] = float("-inf")
+    prompt = torch.randint(0, vocab, (batch, 40), generator=generator)
+    prompt[1, 20:] = vocab  # padding
+    outputs = [torch.randint(0, 64, (n, ), generator=generator).tolist()
+               for n in (30, 0, 5, 50, 1, 12)]
+    outputs[2].append(-1)  # async scheduling placeholder
+    outputs[0] += list(range(8))  # repeated -inf tokens
+
+    def rows(values):
+        t = torch.tensor(values, dtype=torch.float32)
+        return t.repeat(batch // len(t))
+
+    md = SamplingMetadata(
+        temperature=None, all_greedy=True, all_random=False, top_p=None,
+        top_k=None, generators={}, max_num_logprobs=None, no_penalties=False,
+        prompt_token_ids=prompt, frequency_penalties=rows(frequency),
+        presence_penalties=rows(presence),
+        repetition_penalties=rows(repetition), output_token_ids=outputs,
+        allowed_token_ids_mask=None, bad_words_token_ids={}, logit_bias={},
+        min_tokens={}, min_p=None)
+    out = []
+    for fast in (True, False):
+        sampler = OpenVINOSampler()
+        sampler.fast = fast
+        out.append(sampler._apply_penalties(logits.clone(), md))
+    return torch.equal(out[0], out[1])
+
+
+check("fast sampler penalties", all(
+    fast_penalties_equal(*case) for case in (
+        ([0.0], [0.0], [1.3]),
+        ([1.5], [0.0], [1.0]),
+        ([0.0], [0.37], [1.0]),
+        ([0.3, -0.7], [0.11, -0.4], [1.05, 1.0]),
+        ([1.5, 0.0, 0.0], [0.0, 0.0, 0.2], [1.0, 1.2, 1.0]),
+    )))
+
 print("FAIL: " + ", ".join(failures) if failures else "logic checks passed")
 sys.exit(1 if failures else 0)

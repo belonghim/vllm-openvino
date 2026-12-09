@@ -16,10 +16,10 @@ the full (batch, vocab) tensor use partial equivalents:
   ever keep a handful of tokens, so a partial `topk` over the candidates is
   enough, and the random draw runs over those candidates. Falls back to the
   full sort when the candidates cannot cover the nucleus or k is large.
-* repetition penalty: upstream builds dense (batch, vocab) bin-count and mask
-  tensors every step. Repetition penalty only touches tokens that appeared in
-  the prompt or output, so it is applied on those positions only. Batches
-  that use presence/frequency penalties take the dense path.
+* penalties: upstream builds dense (batch, vocab) bin-count and mask tensors
+  every step. Repetition penalty only touches tokens that appeared in the
+  prompt or output, and presence/frequency penalties only output tokens, so
+  they are applied on those positions only.
 
 The random draw matches vLLM's CPU path (`forward_cpu`): one seed per row,
 taken from the request's `torch.Generator` when the request has a seed. The
@@ -197,11 +197,17 @@ class OpenVINOSampler:
 
     def _apply_penalties(self, logits: torch.Tensor,
                          md: SamplingMetadata) -> torch.Tensor:
-        if (self.fast and not bool((md.presence_penalties != 0).any())
-                and not bool((md.frequency_penalties != 0).any())):
-            return _apply_repetition_penalty_sparse(
-                logits, md.prompt_token_ids, md.repetition_penalties,
-                md.output_token_ids)
+        if self.fast:
+            if bool((md.repetition_penalties != 1).any()):
+                _apply_repetition_penalty_sparse(
+                    logits, md.prompt_token_ids, md.repetition_penalties,
+                    md.output_token_ids)
+            if (bool((md.presence_penalties != 0).any())
+                    or bool((md.frequency_penalties != 0).any())):
+                _apply_output_penalties_sparse(logits, md.presence_penalties,
+                                               md.frequency_penalties,
+                                               md.output_token_ids)
+            return logits
         return _apply_penalties_dense(logits, md.prompt_token_ids,
                                       md.presence_penalties,
                                       md.frequency_penalties,
@@ -381,6 +387,27 @@ def _apply_repetition_penalty_sparse(
     logits[rows, tokens] = torch.where(vals > 0, vals * (1.0 / rep),
                                        vals * rep)
     return logits
+
+
+def _apply_output_penalties_sparse(logits: torch.Tensor,
+                                   presence_penalties: torch.Tensor,
+                                   frequency_penalties: torch.Tensor,
+                                   output_token_ids: list[list[int]]) -> None:
+    """Frequency and presence penalties at output token positions only, as
+    vLLM's CPUPenalties fast path; subtracted in two steps like the dense
+    path so the rounding matches."""
+    vocab_size = logits.shape[1]
+    tokens = _pad_output_tokens(output_token_ids, vocab_size)
+    # Padding is vocab_size; async scheduling placeholders are -1.
+    rows, cols = ((tokens >= 0) & (tokens < vocab_size)).nonzero(as_tuple=True)
+    if rows.numel() == 0:
+        return
+    flat_ids, counts = torch.unique(rows * vocab_size + tokens[rows, cols],
+                                    return_counts=True)
+    count_rows = flat_ids // vocab_size
+    flat = logits.view(-1)
+    flat[flat_ids] -= frequency_penalties[count_rows] * counts
+    flat[flat_ids] -= presence_penalties[count_rows]
 
 
 def _token_bin_counts(tokens: torch.Tensor, vocab_size: int) -> torch.Tensor:
