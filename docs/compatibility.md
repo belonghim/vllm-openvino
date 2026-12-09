@@ -225,7 +225,7 @@ causal.
 ### Hybrid-PA
 
 Hybrid-PA serves hybrid Mamba/attention models (Qwen3.5, LFM2.5, LFM3,
-Nemotron-H) with standard PagedAttention for attention layers
+Nemotron-H, Qwen4) with standard (Qwen4: sparse) PagedAttention for attention layers
 and paged conv/SSM state. Gemma-4 is not a candidate: its state is transformer
 KV. The PA transformation names the SSM state input after the op:
 `gated_delta_state_table.N` for GatedDeltaNet (Qwen3.5),
@@ -248,6 +248,40 @@ without `--trust-remote-code` (0.33 needed a plugin-registered arch and remote
 code, which failed under an arbitrary UID). Its IR is exported with OpenVINO
 2026.5. A 1746-token
 prompt gave byte-identical 400-token greedy output against the stateful IR.
+
+Qwen4-35B-A3B (`qwen4_exp`: 30 GatedDeltaNet, 10 sparse-attention layers, PLE
+conv, n-gram embeddings) needs an OpenVINO 2027.0 nightly, whose
+`SDPAToPagedAttention` turns `SparseAttention` into `PagedSparseAttention` and
+its block selector into `PagedQSAIndexer`. That op adds three caches per
+attention layer (`index_key_cache.N` with a block's tokens,
+`index_block_rope_cache.N` and `block_index_keys_cache.N` with one row per
+4-token key block) on the KV block table, so the worker counts their bytes in
+the attention page and allocates them with the KV blocks. The PLE conv state is
+one more `conv_state_table`. `openvino_ngram_embeddings_model.xml` hashes each
+token with its two predecessors (EOS before the prompt, as in GenAI's
+`qwen4_exp`); the runner feeds it one row per token, `input_ids [tokens, 1]`
+and `ngram_history [tokens, 2]`, which gave the same embeddings as GenAI's
+whole-prompt call at any chunk split. vLLM resolves the IR's
+`Qwen4MoeForConditionalGeneration` to its Transformers fallback, whose
+processor serves images; positions use the Qwen3.5 M-RoPE path.
+
+Measured on the int4 IR (8 CPUs, 64 GiB, OpenVINO `2027.0.0.dev20261208`):
+- Greedy output matched GenAI's continuous-batching `VLMPipeline` for 64
+  English and 96 Korean tokens. A 3816-token prompt (beyond the 2048-token
+  indexer budget, so blocks are selected) found both planted passwords on
+  every path, but the wording varies with the prefill chunk split: the
+  logprobs of a near-tie moved by up to 0.8 nats between the 2048-token chunk,
+  a prefix hit and 256-token chunks, where the dense Qwen3.5 moves by 0.07.
+  With 256-token chunks hit and cold were bit-identical.
+- After a preemption, 4 concurrent 1.2k-token prompts listed all 60 of their
+  passwords.
+- EngineCore anon RSS 21.7-22.3 GiB: the 20.8 GB n-gram table stays
+  memory-mapped. A conv/SSM checkpoint is 33.6 MB (bf16), so 256-token
+  blocks cost 38.5 MB.
+- Cold prefill 86 tok/s (3.8k tokens), decode 12.4 tok/s single and 12.8 at
+  3.8k context, against GenAI's 78 and 13. MTP is rejected for now.
+- The model mixes Japanese and Chinese into Korean answers; GenAI gives the
+  same tokens.
 
 Conv/SSM state storage depends on prefix caching.
 
@@ -414,6 +448,7 @@ numerics).
 - Vision merger: `openvino_vision_embeddings_merger_model.xml`
 - Vision position embeddings (Qwen3.5/3.6): `openvino_vision_embeddings_pos_model.xml`
 - MTP head (Qwen3.5/3.6): `openvino_mtp_model.xml`
+- N-gram embeddings (Qwen4): `openvino_ngram_embeddings_model.xml`
 
 The vision encoder expects a 2D `[num_patches, features]` input. Vision merger
 calls require `hidden_states`, `attention_mask`, and `rotary_pos_emb`.
@@ -1034,7 +1069,7 @@ integration is released or supports the current vLLM.
 
 ## Known Limitations
 
-- Models without SDPA ops are not supported.
+- Models without SDPA or SparseAttention ops are not supported.
 - Qwen3.5 text-only exports (`openvino_model.xml`, `Qwen3_5ForCausalLM`) are
   rejected at startup. They build RoPE positions from the sequence length and
   leave `position_ids` unused, so after the PagedAttention transformation

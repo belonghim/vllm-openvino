@@ -85,6 +85,7 @@ With `VLLM_OPENVINO_KVCACHE_SPACE=0` the pool fills the memory ceiling (cgroup l
 | MiniCPM5-1B-int4 | 0.70 GiB | 1.12 GiB | 0.79 GiB |
 | Qwen3.6-35B-A3B-int4 | 18.07 GiB | 20.92 GiB (20.50 text-only) | 2.05 GiB (vision) |
 | gemma-4-26B-A4B-int4 | 14.25 GiB | 19.79 GiB (17.94 text-only) | 2.72 GiB (vision) |
+| Qwen4-35B-A3B-int4 | 37.63 GiB (20.8 GB mapped n-gram table) | 21.72 GiB | 1.67 GiB (vision) |
 
 gemma-4-26B-A4B with vision needs a 32 GiB container (7.26 GiB pool). With `--language-model-only` it runs in 24 GiB: a 2.36 GiB pool (19.7k tokens) filled completely without OOM, decoding 5-7% slower than at 32 GiB because the mapped weights are squeezed out. Set an explicit `VLLM_OPENVINO_KVCACHE_SPACE` to cap the pool; it is only reduced when it does not fit. For text-only serving of a multimodal checkpoint, `--language-model-only` skips the vision encoder and frees its budget for KV. Hybrid-PA models also reserve conv/SSM state slots per request; on large hybrid models lower `--max-num-seqs` (Qwen3.6-35B-A3B: 64 MiB per slot).
 
@@ -115,7 +116,7 @@ Sampling runs in the plugin's CPU sampler, which gives the same tokens and logpr
 
 ## Serving Modes
 
-The serving path is chosen from the IR. Both need `ScaledDotProductAttention` ops; an IR without them is rejected at startup.
+The serving path is chosen from the IR. Both need `ScaledDotProductAttention` (or, on Qwen4, `SparseAttention`) ops; an IR without them is rejected at startup.
 
 - **PagedAttention** for attention-only models, including stateful (`ReadValue`) exports and sliding-window models such as Gemma-4. Concurrency-8 throughput was 4.9-7.0x the removed sequential path on dense models and 3.2-6.7x on Gemma-4. Greedy output can differ from the stateful IR on Qwen-family models because of the transformed attention, not the cache precision.
 - **Hybrid-PA** for hybrid Mamba/attention models (Qwen3.5, LFM2.5, LFM3, Nemotron-H): attention layers use PagedAttention and conv/SSM state is paged separately, so requests batch. Prefix caching works, also with speculative decoding, by keeping a state checkpoint per scheduler block; hits land on the checkpoint interval (`VLLM_OPENVINO_LA_CACHE_INTERVAL_MULTIPLIER`). Qwen3.5-0.8B 2.4k-token prompt: 8.2 s cold, 0.20 s on a hit.
@@ -129,6 +130,7 @@ The serving path is chosen from the IR. Both need `ScaledDotProductAttention` op
 - `thinking_token_budget` (needs `--reasoning-parser`)
 - Gemma 3 and Gemma 4, text and image
 - Qwen3.5/3.6 text and image, LFM2.5 (Hybrid-PA)
+- Qwen4-35B-A3B text and image (Hybrid-PA with sparse attention and n-gram embeddings): needs the image's 2027.0 nightly and about 24 GiB plus the KV pool (the 20.8 GB n-gram table stays memory-mapped); MTP is not supported yet
 - LFM3 (Hybrid-PA): needs OpenVINO 2026.5 or newer (the image pins a 2027.0 nightly). It ships `repetition_penalty: 1.1`, which disables n-gram drafts; send `"repetition_penalty": 1.0` to use them
 - MiniCPM5 (PagedAttention; Llama architecture, no model-specific code): serve with `--reasoning-parser qwen3 --tool-call-parser minicpm5 --enable-auto-tool-choice --default-chat-template-kwargs '{"enable_thinking": true}'`. Without an `enable_thinking` default the model may skip `<think>`, and the `qwen3` parser then returns the whole answer, tool calls included, as reasoning
 - Nemotron-H (Hybrid-PA, Mamba2): export with optimum-intel >= 0ee909b and without `--trust-remote-code`
@@ -140,7 +142,7 @@ The serving path is chosen from the IR. Both need `ScaledDotProductAttention` op
 - `prompt_logprobs` (and `echo` with `logprobs`) is rejected with HTTP 400 because logits are computed only at sampled positions. Under `VLLM_USE_RUST_FRONTEND=1` the request returns 200 with `null` scores instead. Output-token `logprobs` work.
 - With `VLLM_USE_RUST_FRONTEND=1`, MiniCPM5 tool calling is unavailable: the Rust frontend has no `minicpm5` tool parser and fails to start with `--tool-call-parser minicpm5`.
 - Custom logits processors (`--logits-processors`) fail at startup; only vLLM's builtin `min_p`, `logit_bias` and `min_tokens` are applied.
-- vLLM V1 engine only. Models without `ScaledDotProductAttention` ops are rejected; re-export them with SDPA.
+- vLLM V1 engine only. Models without `ScaledDotProductAttention` or `SparseAttention` ops are rejected; re-export them with SDPA.
 - Qwen3.5 text-only exports (`openvino_model.xml`) are rejected: PagedAttention gives them wrong rotary positions, and openvinotoolkit/openvino#39652 does not match exports from current optimum-intel. Use the multimodal export (`openvino_language_model.xml`, also with `--language-model-only`).
 
 See `docs/compatibility.md` for implementation details and measurements.

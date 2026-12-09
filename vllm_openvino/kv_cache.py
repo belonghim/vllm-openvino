@@ -1,5 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """An OpenVINO KV cache implementation for V1 KVCache interface."""
+import math
+
 from vllm_openvino import envs
 from vllm_openvino.utils import ov_cache_dtype
 from vllm.config import CacheConfig
@@ -16,6 +18,15 @@ str_to_ov_type: dict[str, ov.Type] = {
     "bf16": ov.Type.bf16,
     "f32": ov.Type.f32,
 } if ov is not None else {}
+
+
+def index_cache_dims(pshape: "ov.PartialShape") -> list[int]:
+    """Per-block dims of a PagedQSAIndexer cache; the CPU plugin fixes all
+    but the block count when it compiles."""
+    if not all(dim.is_static for dim in list(pshape)[1:]):
+        raise ValueError(f"Indexer cache shape {pshape} is not static "
+                         "past the block dimension.")
+    return [dim.get_length() for dim in list(pshape)[1:]]
 
 
 class OpenVINOCacheEngine:
@@ -36,6 +47,7 @@ class OpenVINOCacheEngine:
         num_ssm_blocks: int | None = None,
         kv_blocks_per_block: int = 1,
         zero_state: bool = True,
+        index_cache_config: list[tuple[str, ov.PartialShape, str]] | None = None,
     ) -> None:
         self.cache_config = cache_config
 
@@ -67,6 +79,12 @@ class OpenVINOCacheEngine:
         # Initialize the cache.
         self.kv_cache: list[tuple[ov.Tensor, ov.Tensor]] = self._allocate_kv_cache(
             self.num_device_blocks)
+        # Indexer caches share the KV block table, so they get as many blocks.
+        self.index_cache: list[tuple[str, ov.Tensor]] = [
+            (name, ov.Tensor(str_to_ov_type[dtype],
+                             ov.Shape([self.num_device_blocks,
+                                       *index_cache_dims(pshape)])))
+            for name, pshape, dtype in index_cache_config or []]
 
         # Hybrid-PA conv/SSM state: one slot per running sequence, or one
         # checkpoint per scheduler block with prefix caching.
@@ -122,6 +140,13 @@ class OpenVINOCacheEngine:
                 tensor.data.fill(0)
             cache.append(tensor)
         return cache
+
+    @staticmethod
+    def get_index_cache_block_size(
+        index_cache_config: list[tuple[str, ov.PartialShape, str]],
+    ) -> int:
+        return sum(str_to_ov_type[dtype].size * math.prod(index_cache_dims(pshape))
+                   for _, pshape, dtype in index_cache_config)
 
     @staticmethod
     def get_cache_block_size(

@@ -9,6 +9,9 @@ import vllm_openvino.envs as envs
 from vllm.logger import init_logger
 logger = init_logger(__name__)
 
+# Qwen4: hashed n-gram embeddings of each token and its two predecessors.
+NGRAM_EMBEDDINGS_IR = "openvino_ngram_embeddings_model.xml"
+
 
 class StepStatsLogger:
     """Per-step timing summary, logged every VLLM_LOG_STATS_INTERVAL while busy.

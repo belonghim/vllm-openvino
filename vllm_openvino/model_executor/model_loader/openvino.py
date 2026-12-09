@@ -27,8 +27,9 @@ from vllm.v1.outputs import SamplerOutput
 
 import vllm_openvino.envs as envs
 from vllm_openvino.sampler import OpenVINOSampler, SamplingMetadata
-from vllm_openvino.utils import (cpu_thread_limit, format_memory_size,
-                                 image_input_enabled, model_weights_bytes)
+from vllm_openvino.utils import (NGRAM_EMBEDDINGS_IR, cpu_thread_limit,
+                                 format_memory_size, image_input_enabled,
+                                 model_weights_bytes)
 
 logger = init_logger(__name__)
 
@@ -46,6 +47,10 @@ MTP_IR = "openvino_mtp_model.xml"
 # SSM state inputs after the PA transformation: GatedDeltaNet (Qwen3.5) and
 # Mamba2 (Nemotron-H). Both page through the la.* slots like conv state.
 SSM_STATE_TABLES = ("gated_delta_state_table.", "selective_ssm_state_table.")
+# PagedQSAIndexer caches (Qwen4 sparse attention): per attention layer, paged
+# with the KV cache's block table.
+INDEX_CACHES = ("index_key_cache.", "index_block_rope_cache.",
+                "block_index_keys_cache.")
 
 
 def detect_model_type_and_shapes(ov_model: ov.Model) -> tuple[str, dict[str, list]]:
@@ -75,10 +80,12 @@ def apply_paged_attention_transformation(model: ov.Model, model_type: str) -> No
     """Attention layers become PagedAttention; on HYBRID_MAMBA models the
     conv/SSM layers become a linear-attention paged state (la.* with
     conv_state_table.* and, for true SSM state, one of SSM_STATE_TABLES)."""
-    if not has_op_with_type(model, "ScaledDotProductAttention"):
+    if not (has_op_with_type(model, "ScaledDotProductAttention")
+            or has_op_with_type(model, "SparseAttention")):
         raise ValueError(
-            "The model has no ScaledDotProductAttention ops, so it cannot be "
-            "transformed to PagedAttention. Re-export the model with SDPA.")
+            "The model has no ScaledDotProductAttention or SparseAttention "
+            "ops, so it cannot be transformed to PagedAttention. Re-export "
+            "the model with SDPA.")
     declares_position_ids = any(p.get_friendly_name() == "position_ids"
                                 for p in model.get_parameters())
     paged_attention_transformation(
@@ -301,6 +308,8 @@ class OpenVINOInputBuilder(ABC):
         image_position_ids: torch.Tensor | None = None,
         num_requests: int | None = None,
         token_type_ids: np.ndarray | None = None,
+        index_caches: list[tuple[str, ov.Tensor]] | None = None,
+        ngram_history: np.ndarray | None = None,
     ) -> list | dict:
         """Build and return inputs for the OpenVINO inference request.
 
@@ -319,6 +328,9 @@ class OpenVINOInputBuilder(ABC):
             num_requests: Actual number of requests in batch.
             token_type_ids: Optional per-token types (1 for image embedding
                 positions, 0 otherwise); ``None`` keeps the text-only default.
+            index_caches: Optional (input name, tensor) PagedQSAIndexer caches.
+            ngram_history: Optional [tokens, 2] ids of each token's two
+                predecessors, for models with an n-gram embeddings IR.
 
         Returns:
             A list or dict suitable for ``ov_request.infer()``.
@@ -500,8 +512,9 @@ class OpenVINOCausalLM(nn.Module):
         known_names = {"input_ids", "inputs_embeds", "max_context_len",
                        "past_lens", "subsequence_begins", "block_indices",
                        "block_indices_begins", "sampled_tokens_indices",
-                       "token_type_ids", "per_layer_inputs"}
-        known_prefixes = ("key_cache.", "value_cache.",
+                       "token_type_ids", "per_layer_inputs",
+                       "ngram_embeddings"}
+        known_prefixes = ("key_cache.", "value_cache.", *INDEX_CACHES,
                            "conv_state_table.", *SSM_STATE_TABLES, "la.")
         for inp in ov_compiled.inputs:
             name = inp.get_any_name()
@@ -572,6 +585,13 @@ class OpenVINOCausalLM(nn.Module):
             self.ov_per_layer_emb_compiled = ov_core.compile_model(
                 per_layer_emb_model, ov_device, perf_hint)
             self.per_layer_emb_request = self.ov_per_layer_emb_compiled.create_infer_request()
+
+        self.ngram_request = None
+        if any(inp.get_any_name() == "ngram_embeddings"
+               for inp in ov_compiled.inputs):
+            self.ngram_request = ov_core.compile_model(
+                str(model_dir / NGRAM_EMBEDDINGS_IR), ov_device,
+                perf_hint).create_infer_request()
 
         logger.info(
             "[OV-LOADER] Model loading took %s of weights and %.2f s "
@@ -815,14 +835,17 @@ class OpenVINOCausalLM(nn.Module):
         kv_caches: list[tuple[ov.Tensor, ov.Tensor]],
         ssm_caches: list[ov.Tensor] | None = None,
         conv_caches: list[ov.Tensor] | None = None,
+        index_caches: list[tuple[str, ov.Tensor]] | None = None,
     ) -> None:
         """Set the cache tensors on the infer request when they change (the
         worker swaps a throwaway cache in for the warmup), as OpenVINO GenAI
         binds them once at allocation. Feeding them in every step's input
         dict re-binds each one: 0.4 ms per step for 80 inputs."""
+        index_caches = index_caches or []
         tensors = [tensor for pair in kv_caches for tensor in pair]
         tensors += conv_caches or []
         tensors += ssm_caches or []
+        tensors += [tensor for _, tensor in index_caches]
         if (len(tensors) == len(self._bound_caches)
                 and all(map(operator.is_, tensors, self._bound_caches))):
             return
@@ -831,9 +854,20 @@ class OpenVINOCausalLM(nn.Module):
         names += [f"conv_state_table.{i}" for i in range(len(conv_caches or []))]
         names += [f"{self.ssm_state_table}{i}"
                   for i in range(len(ssm_caches or []))]
+        names += [name for name, _ in index_caches]
         for name, tensor in zip(names, tensors):
             self.ov_request.set_tensor(name, tensor)
         self._bound_caches = tensors
+
+    def _ngram_embeddings(self, input_ids: torch.Tensor,
+                          ngram_history: np.ndarray) -> np.ndarray:
+        """[tokens, 1, 1, hidden]: one row per token, so tokens of different
+        requests and steps batch into a single call."""
+        self.ngram_request.infer({
+            "input_ids": self._as_numpy_no_copy(input_ids).reshape(-1, 1),
+            "ngram_history": ngram_history,
+        }, share_outputs=True)
+        return self.ngram_request.get_tensor("ngram_embeddings").data
 
     def _get_input_builder(self) -> OpenVINOInputBuilder:
         if self._input_builder is None:
@@ -853,6 +887,8 @@ class OpenVINOCausalLM(nn.Module):
         image_position_ids: torch.Tensor | None = None,
         num_requests: int | None = None,
         token_type_ids: np.ndarray | None = None,
+        index_caches: list[tuple[str, ov.Tensor]] | None = None,
+        ngram_history: np.ndarray | None = None,
     ) -> torch.Tensor:
         builder = self._get_input_builder()
         inputs = builder.build_inputs(
@@ -865,6 +901,8 @@ class OpenVINOCausalLM(nn.Module):
             image_position_ids=image_position_ids,
             num_requests=num_requests,
             token_type_ids=token_type_ids,
+            index_caches=index_caches,
+            ngram_history=ngram_history,
         )
         infer_start = time.perf_counter()
         # Outputs are read through get_tensor; the default share_outputs=False
@@ -910,6 +948,7 @@ class OpenVINOCausalLM(nn.Module):
                 self.vision_pos_request = None
             if getattr(self, 'mtp_request', None) is not None:
                 self.mtp_request = None
+            self.ngram_request = None
             if getattr(self, 'ov_mtp_compiled', None) is not None:
                 self.ov_mtp_compiled.release_memory()
                 self.ov_mtp_compiled = None
@@ -969,6 +1008,8 @@ class PAInputBuilder(OpenVINOInputBuilder):
         image_position_ids: torch.Tensor | None = None,
         num_requests: int | None = None,
         token_type_ids: np.ndarray | None = None,
+        index_caches: list[tuple[str, ov.Tensor]] | None = None,
+        ngram_history: np.ndarray | None = None,
     ) -> list | dict:
         """Build inputs for a PA-transformed OpenVINO model inference request.
 
@@ -1013,7 +1054,10 @@ class PAInputBuilder(OpenVINOInputBuilder):
         named["block_indices_begins"] = attn_metadata.block_indices_begins
         named["max_context_len"] = self._resolve_max_context_len(attn_metadata)
         named["sampled_tokens_indices"] = attn_metadata.sampled_token_indices
-        model._bind_caches(kv_caches)
+        if model.ngram_request is not None:
+            named["ngram_embeddings"] = model._ngram_embeddings(
+                input_ids, ngram_history)
+        model._bind_caches(kv_caches, index_caches=index_caches)
         return named
 
     def _resolve_max_context_len(
@@ -1083,6 +1127,8 @@ class HybridPAInputBuilder(OpenVINOInputBuilder):
         image_position_ids: torch.Tensor | None = None,
         num_requests: int | None = None,
         token_type_ids: np.ndarray | None = None,
+        index_caches: list[tuple[str, ov.Tensor]] | None = None,
+        ngram_history: np.ndarray | None = None,
     ) -> dict:
         model = self.model
         attn_metadata = get_forward_context().attn_metadata
@@ -1110,6 +1156,9 @@ class HybridPAInputBuilder(OpenVINOInputBuilder):
             "la.past_lens": attn_metadata.la_past_lens,
             "la.cache_interval": attn_metadata.la_cache_interval,
         }
+        if model.ngram_request is not None:
+            inputs["ngram_embeddings"] = model._ngram_embeddings(
+                input_ids, ngram_history)
         if model._position_input_name is not None:
             pos_np = model._as_numpy_no_copy(positions)
             if pos_np.ndim == 2:
@@ -1126,7 +1175,7 @@ class HybridPAInputBuilder(OpenVINOInputBuilder):
             else:
                 inputs[model._position_input_name] = positions
 
-        model._bind_caches(kv_caches, ssm_caches, conv_caches)
+        model._bind_caches(kv_caches, ssm_caches, conv_caches, index_caches)
         return inputs
 
 

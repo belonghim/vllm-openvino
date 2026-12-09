@@ -130,6 +130,7 @@ class OpenVINOModelRunnerV1:
         self.kv_caches: list[tuple[ov.Tensor, ov.Tensor]] = []
         self.ssm_caches: list[ov.Tensor] = []
         self.conv_caches: list[ov.Tensor] = []
+        self.index_caches: list[tuple[str, ov.Tensor]] = []
         self.block_size: int = 0
 
         # Pre-allocated fixed-size buffers for _prepare_inputs (avoids per-call allocation)
@@ -200,7 +201,7 @@ class OpenVINOModelRunnerV1:
         self._mrope_by_req: dict[str, tuple[np.ndarray, int]] = {}
         hf_config = self.model_config.hf_config
         model_type = getattr(hf_config, "model_type", None)
-        if model_type in ("qwen3_5", "qwen3_5_moe"):
+        if model_type in ("qwen3_5", "qwen3_5_moe", "qwen4_exp"):
             from vllm.model_executor.models.qwen3_vl import (
                 Qwen3VLForConditionalGeneration)
             self._mrope_fn = functools.partial(
@@ -344,6 +345,16 @@ class OpenVINOModelRunnerV1:
             preloaded_ssm_state_shapes=preloaded_ssm_state_shapes,
             preloaded_ov_model=preloaded_ov_model,
         )
+
+        # N-gram embeddings (Qwen4) hash each token with its two
+        # predecessors; positions before the prompt are EOS, as in OpenVINO
+        # GenAI's qwen4_exp.
+        self._ngram_history_buf = None
+        if self.model.ngram_request is not None:
+            self._ngram_pad = self.model_config.hf_text_config.eos_token_id
+            self._ngram_history_buf = np.empty(
+                (self.scheduler_config.max_num_batched_tokens, 2),
+                dtype=np.int64)
 
         if self._use_mtp:
             from vllm_openvino.worker_v1.mtp_proposer import MtpProposer
@@ -562,6 +573,15 @@ class OpenVINOModelRunnerV1:
                 max_query_len = query_len
             self._input_tokens_buf[token_idx:token_idx + num_tokens] = \
                 self.input_batch.token_ids_cpu[req_index, num_computed:num_tokens_total]
+            if self._ngram_history_buf is not None:
+                lo = max(0, num_computed - 2)
+                context = self.input_batch.token_ids_cpu[req_index, lo:num_tokens_total - 1]
+                if lo > num_computed - 2:
+                    context = np.concatenate(
+                        [np.full(lo - num_computed + 2, self._ngram_pad), context])
+                rows = self._ngram_history_buf[token_idx:token_idx + num_tokens]
+                rows[:, 0] = context[:num_tokens]
+                rows[:, 1] = context[1:]
             self._req_token_start[req_id] = token_idx
             if req_id in self._mm_req_ids:
                 req_spans[req_id] = (token_idx, num_computed, num_tokens)
@@ -800,6 +820,9 @@ class OpenVINOModelRunnerV1:
             multi_modal_kwargs,
         ) = self._prepare_inputs(scheduler_output, req_ids)
         forward_start = time.perf_counter()
+        if self._ngram_history_buf is not None:
+            multi_modal_kwargs["ngram_history"] = (
+                self._ngram_history_buf[:input_tokens.shape[0]])
 
         actual_num_requests = (len(req_ids) if req_ids is not None
                                else len(self.input_batch.req_id_to_index))
@@ -810,6 +833,7 @@ class OpenVINOModelRunnerV1:
             "kv_caches": self.kv_caches[:self.num_main_kv_layers],
             "ssm_caches": self.ssm_caches,
             "conv_caches": self.conv_caches,
+            "index_caches": self.index_caches,
             "num_requests": actual_num_requests,
             **multi_modal_kwargs,
         }

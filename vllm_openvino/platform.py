@@ -10,7 +10,8 @@ from vllm.logger import init_logger
 from vllm.platforms.interface import Platform, PlatformEnum
 
 import vllm_openvino.envs as envs
-from vllm_openvino.utils import (canonical_vllm_cache_dtype,
+from vllm_openvino.utils import (NGRAM_EMBEDDINGS_IR,
+                                 canonical_vllm_cache_dtype,
                                  cpu_thread_limit,
                                  detect_cgroup_memory_limit,
                                  detect_memory_limit,
@@ -130,7 +131,8 @@ _VARIABLE_ID_RE = re.compile(rb'variable_id="([^"]*)"')
 
 
 def _ir_serving_traits(model_path: str) -> tuple[bool, bool] | None:
-    """(has SDPA, hybrid) from one read of the IR XML; None without an IR.
+    """(has SDPA or SparseAttention, hybrid) from one read of the IR XML;
+    None without an IR. Both attention ops have a paged form.
 
     Hybrid is deliberately narrower than "has ReadValue + SDPA": Gemma-4 also
     matches that (KV cache via ReadValue) but has no ssm/conv state and belongs
@@ -147,11 +149,12 @@ def _ir_serving_traits(model_path: str) -> tuple[bool, bool] | None:
     except (IOError, OSError) as e:
         logger.warning("Could not read %s: %s", ir_path, e)
         return None
-    has_sdpa = b'ScaledDotProductAttention' in data
-    hybrid = has_sdpa and any(
+    has_attention = (b'ScaledDotProductAttention' in data
+                     or b'type="SparseAttention"' in data)
+    hybrid = has_attention and any(
         b'ssm' in vid or b'conv' in vid
         for vid in _VARIABLE_ID_RE.findall(data))
-    return has_sdpa, hybrid
+    return has_attention, hybrid
 
 
 # Constants for memory and block size configuration
@@ -317,13 +320,14 @@ class OpenVinoPlatform(Platform):
         hybrid_pa = False
         traits = _ir_serving_traits(model_config.model)
         if traits is not None:
-            has_sdpa, hybrid_pa = traits
-            if not has_sdpa:
+            has_attention, hybrid_pa = traits
+            if not has_attention:
                 raise ValueError(
                     f"The OpenVINO IR in {model_config.model} has no "
-                    "ScaledDotProductAttention ops, so it cannot run on the "
-                    "PagedAttention or Hybrid-PA path (the sequential stateful "
-                    "path was removed). Re-export the model with SDPA.")
+                    "ScaledDotProductAttention or SparseAttention ops, so it "
+                    "cannot run on the PagedAttention or Hybrid-PA path (the "
+                    "sequential stateful path was removed). Re-export the "
+                    "model with SDPA.")
             if hybrid_pa:
                 logger.info(
                     "[OV-PLATFORM] Hybrid Mamba/attention model detected: "
@@ -341,6 +345,10 @@ class OpenVinoPlatform(Platform):
                 raise ValueError(
                     "mtp speculative decoding needs a Hybrid-PA IR that ships "
                     "openvino_mtp_model.xml (Qwen3.5/3.6 exports).")
+            if (Path(model_config.model) / NGRAM_EMBEDDINGS_IR).exists():
+                raise ValueError(
+                    "mtp speculative decoding is not supported on Qwen4 "
+                    "(n-gram embedding) exports yet.")
             # vLLM > 0.35 accepts it for mtp; the drafter samples at the
             # target temperature and would ignore it.
             if getattr(speculative_config, "draft_temperature_scale",

@@ -39,6 +39,7 @@ from vllm_openvino.utils import (
     image_input_enabled,
 )
 from vllm_openvino.model_executor.model_loader.openvino import (
+    INDEX_CACHES,
     SSM_STATE_TABLES,
     detect_model_type_and_shapes,
 )
@@ -124,6 +125,8 @@ class OpenVINOWorkerV1(WorkerBase):
         self.conv_cache_config = []
         self.ssm_cache_dtypes = []
         self.conv_cache_dtypes = []
+        self.index_cache_config: list[tuple[str, ov.PartialShape, str]] = []
+        self._index_block_bytes = 0
         self._preloaded_model_type = None
         self._preloaded_ssm_state_shapes = None
         self._preloaded_ov_model = None
@@ -193,6 +196,7 @@ class OpenVINOWorkerV1(WorkerBase):
         new_conv_cache_dtypes = []
         new_ssm_cache_config = []
         new_ssm_cache_dtypes = []
+        self.index_cache_config = []
         for input_port in compiled_model.inputs:
             input_name = input_port.get_any_name()
             if input_name.startswith("key_cache."):
@@ -208,6 +212,12 @@ class OpenVINOWorkerV1(WorkerBase):
             elif input_name.startswith(SSM_STATE_TABLES):
                 new_ssm_cache_config.append(input_port.get_partial_shape())
                 new_ssm_cache_dtypes.append(input_port.get_element_type().to_string())
+            elif input_name.startswith(INDEX_CACHES):
+                self.index_cache_config.append(
+                    (input_name, input_port.get_partial_shape(),
+                     input_port.get_element_type().to_string()))
+        self._index_block_bytes = OpenVINOCacheEngine.get_index_cache_block_size(
+            self.index_cache_config)
         # The MTP layer's KV cache is one more attention layer on the same
         # block table, so vLLM budgets its pages with the main layers'.
         self.model_runner.num_main_kv_layers = len(new_key_cache_config)
@@ -230,9 +240,10 @@ class OpenVINOWorkerV1(WorkerBase):
             self.ssm_cache_dtypes = new_ssm_cache_dtypes
         logger.info(
             "[OV-WORKER] key_cache=%d, value_cache=%d, "
-            "ssm_cache=%d, conv_cache=%d",
+            "ssm_cache=%d, conv_cache=%d, index_cache=%d",
             len(self.key_cache_config), len(self.value_cache_config),
             len(self.ssm_cache_config), len(self.conv_cache_config),
+            len(self.index_cache_config),
         )
         self._configure_la_prefix_cache()
 
@@ -255,7 +266,7 @@ class OpenVINOWorkerV1(WorkerBase):
                     dim.get_length() for dim in list(pshape)[1:])
         kv_block_bytes = OpenVINOCacheEngine.get_cache_block_size(
             self._kv_cache_dtype(), self.key_cache_config,
-            self.value_cache_config)
+            self.value_cache_config) + self._index_block_bytes
         multiplier = (envs.VLLM_OPENVINO_LA_CACHE_INTERVAL_MULTIPLIER
                       or max(8, math.ceil(self._la_state_bytes / kv_block_bytes)))
         ov_block_size = self.cache_config.block_size
@@ -332,8 +343,10 @@ class OpenVINOWorkerV1(WorkerBase):
             num_ssm_blocks,
             kv_blocks_per_block=self._kv_blocks_per_block,
             zero_state=not self._la_state_bytes,
+            index_cache_config=self.index_cache_config,
         )
         self.kv_cache = self.cache_engine.kv_cache
+        self.model_runner.index_caches = self.cache_engine.index_cache
         self.model_runner.kv_caches = self.kv_cache
         self.model_runner.ssm_caches = self.cache_engine.ssm_cache
         self.model_runner.conv_caches = self.cache_engine.conv_cache
@@ -375,6 +388,8 @@ class OpenVINOWorkerV1(WorkerBase):
                 for key_cache, value_cache in self.kv_cache:
                     key_cache.data[valid_ids] = 0
                     value_cache.data[valid_ids] = 0
+                for _, index_cache in self.cache_engine.index_cache:
+                    index_cache.data[valid_ids] = 0
         self.model_runner.execute_model(scheduler_output)
         return None
 
@@ -408,10 +423,11 @@ class OpenVINOWorkerV1(WorkerBase):
     def get_cache_block_size_bytes(self) -> int:
         """Return the size in bytes of a single KV cache block."""
         if self._la_state_bytes:
-            return OpenVINOCacheEngine.get_cache_block_size(
+            return (OpenVINOCacheEngine.get_cache_block_size(
                 self._kv_cache_dtype(), self.key_cache_config,
                 self.value_cache_config,
-            ) * self._kv_blocks_per_block + self._la_state_bytes
+            ) + self._index_block_bytes) * self._kv_blocks_per_block \
+                + self._la_state_bytes
         # Without checkpoints, Hybrid-PA conv/SSM state is a separate
         # fixed-size slot pool (see _conv_reservation_bytes), not per block.
         return OpenVINOCacheEngine.get_cache_block_size(
@@ -419,7 +435,7 @@ class OpenVINOWorkerV1(WorkerBase):
             self.key_cache_config,
             self.value_cache_config,
             block_size=self.cache_config.block_size,
-        )
+        ) + self._index_block_bytes
 
     def get_kv_cache_spec(self) -> dict[str, KVCacheSpec]:
         """Get specifications for KV cache implementation."""
@@ -444,10 +460,11 @@ class OpenVINOWorkerV1(WorkerBase):
             block_size, cache_type,
         )
 
-        # Hybrid-PA checkpoints live in the attention blocks' pages so vLLM
-        # sizes the block pool for KV + one conv/SSM checkpoint per block.
+        # Hybrid-PA checkpoints and indexer caches live in the attention
+        # blocks' pages so vLLM sizes the block pool for KV + one conv/SSM
+        # checkpoint + the indexer rows per block.
         page_size_padded = None
-        if self._la_state_bytes and key_cache_config:
+        if (self._la_state_bytes or self._index_block_bytes) and key_cache_config:
             page_size_padded = -(-self.get_cache_block_size_bytes()
                                  // len(key_cache_config))
         for idx, (key_cache_shape, value_cache_shape) in enumerate(zip(key_cache_config, value_cache_config)):
@@ -716,15 +733,18 @@ class OpenVINOWorkerV1(WorkerBase):
             num_state,
             kv_blocks_per_block=self._kv_blocks_per_block,
             zero_state=not self._la_state_bytes,
+            index_cache_config=self.index_cache_config,
         )
         runner = self.model_runner
-        prev_kv, prev_ssm, prev_conv = (
-            runner.kv_caches, runner.ssm_caches, runner.conv_caches)
+        prev_kv, prev_ssm, prev_conv, prev_index = (
+            runner.kv_caches, runner.ssm_caches, runner.conv_caches,
+            runner.index_caches)
         prev_block_size = runner.block_size
         prev_free_slots = runner._conv_slot_free
         runner.kv_caches = engine.kv_cache
         runner.ssm_caches = engine.ssm_cache
         runner.conv_caches = engine.conv_cache
+        runner.index_caches = engine.index_cache
         runner.block_size = engine.block_size
         if not self._la_state_bytes:
             runner._conv_slot_free = [0]
@@ -739,6 +759,7 @@ class OpenVINOWorkerV1(WorkerBase):
         finally:
             runner.kv_caches, runner.ssm_caches, runner.conv_caches = (
                 prev_kv, prev_ssm, prev_conv)
+            runner.index_caches = prev_index
             runner.block_size = prev_block_size
             runner._conv_slot_free = prev_free_slots
             del engine  # release the throwaway cache before the measurement
