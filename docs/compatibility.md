@@ -3,11 +3,12 @@
 ## Requirements
 
 - vLLM `0.35.0`
-- OpenVINO `>= 2026.4.1`; the image pins `2026.5.0`, which has the MoE
-  prefill fix (#39086) and reads IRs exported with 2026.5 (LFM3). It passed
-  the smoke test with every output hash unchanged from nightly
-  `2026.5.0.dev20261030` and throughput within 4%, as did `2026.5.1rc3` and
-  nightly `2027.0.0.dev20261127`
+- OpenVINO `>= 2026.4.1`; the image pins nightly `2027.0.0.dev20261208`
+  (see OpenVINO Upgrades in `upgrade-checklist.md`). It passed the smoke test
+  with every output and logprobs hash unchanged from `2026.5.0`, and
+  Qwen3-1.7B single-stream decode was the same (30.1-30.3 against 30.3-30.5
+  tok/s, alternated). 2026.5 is the oldest release with the MoE prefill fix
+  (#39086) that reads IRs exported with 2026.5 (LFM3)
 - Linux x86-64 with AVX2 or newer
 - OpenVINO IR model; HuggingFace source models are not loaded directly
 - Tensor and pipeline parallelism are unsupported; multi-socket scaling is poor

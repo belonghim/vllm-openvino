@@ -129,7 +129,7 @@ The serving path is chosen from the IR. Both need `ScaledDotProductAttention` op
 - `thinking_token_budget` (needs `--reasoning-parser`)
 - Gemma 3 and Gemma 4, text and image
 - Qwen3.5/3.6 text and image, LFM2.5 (Hybrid-PA)
-- LFM3 (Hybrid-PA): needs OpenVINO 2026.5 (the image's version). It ships `repetition_penalty: 1.1`, which disables n-gram drafts; send `"repetition_penalty": 1.0` to use them
+- LFM3 (Hybrid-PA): needs OpenVINO 2026.5 or newer (the image pins a 2027.0 nightly). It ships `repetition_penalty: 1.1`, which disables n-gram drafts; send `"repetition_penalty": 1.0` to use them
 - MiniCPM5 (PagedAttention; Llama architecture, no model-specific code): serve with `--reasoning-parser qwen3 --tool-call-parser minicpm5 --enable-auto-tool-choice --default-chat-template-kwargs '{"enable_thinking": true}'`. Without an `enable_thinking` default the model may skip `<think>`, and the `qwen3` parser then returns the whole answer, tool calls included, as reasoning
 - Nemotron-H (Hybrid-PA, Mamba2): export with optimum-intel >= 0ee909b and without `--trust-remote-code`
 - `VLLM_USE_RUST_FRONTEND=1`, with the differences below

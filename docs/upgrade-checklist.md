@@ -85,12 +85,30 @@ Update every place that names a version:
 
 ## OpenVINO Upgrades
 
-The image pins OpenVINO `2026.5.0` from PyPI for the MoE prefill fix (#39086)
-and 2026.5-exported IRs (LFM3). When upgrading, re-check LFM2.5-8B-A1B prefill
-TTFT (480-510 tok/s for a 2.3k-token prompt at 8 CPUs on 2026.5.0). If a fix
-requires pinning a nightly from `storage.openvinotoolkit.org/simple/wheels/nightly`,
-keep a copy of the wheel (`pip download --no-deps openvino==<version>` with the
-nightly index): the image cannot be rebuilt once the index drops it.
+The image tracks OpenVINO nightlies from
+`storage.openvinotoolkit.org/simple/wheels/nightly`, pinned to one exact build
+(`OPENVINO_SPEC` in the `Containerfile`), because new model exports (sparse
+attention, n-gram embeddings) need conversion passes that reach a release
+months later. Never float to the latest nightly: a rebuild would then change
+OpenVINO without a commit, and an `OUTPUT CHANGED` could no longer be blamed
+on the plugin or on OpenVINO.
+
+To move to a newer nightly:
+
+```bash
+pip index versions --pre openvino --index-url https://storage.openvinotoolkit.org/simple/wheels/nightly
+podman build -f Containerfile -t vllm-openvino:next \
+  --build-arg OPENVINO_SPEC="openvino==<version>" .
+IMAGE=vllm-openvino:next ./scripts/smoke-test.sh
+```
+
+Changed hashes are expected; read the changed outputs before
+`--update-baseline`, and commit the new pin and baseline together. Also
+re-check LFM2.5-8B-A1B prefill TTFT (480-510 tok/s for a 2.3k-token prompt at
+8 CPUs on 2026.5.0). The index keeps about six months of nightlies, so bump
+before the pinned one is dropped or the image can no longer be rebuilt.
+`pyproject.toml`'s floor stays at the oldest release the plugin code works
+with; raise it only when the code needs a newer OpenVINO.
 
 ## Validation
 
