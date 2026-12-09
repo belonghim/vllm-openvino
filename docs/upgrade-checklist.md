@@ -77,7 +77,7 @@ Pay particular attention to `WorkerBase`, `ModelRunnerOutput`,
 
 Update every place that names a version:
 
-- `pyproject.toml`: `version`, `vllm`, `transformers`, `openvino`
+- `pyproject.toml`: `version`, `vllm`, `openvino` (Transformers follows vLLM's range)
 - `Containerfile`: the `VLLM_SPEC` default, `torch`, `torchvision`, `openvino`,
   and `transformers`
 - `AGENTS.md` and `CONTRIBUTING.md`: vLLM and OpenVINO versions

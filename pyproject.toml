@@ -21,7 +21,6 @@ classifiers = [
 dependencies = [
     "numba",
     "openvino >= 2026.4.1",
-    "transformers >= 5.18.0",
     "vllm == 0.35.0",
 ]
 requires-python = ">=3.11"

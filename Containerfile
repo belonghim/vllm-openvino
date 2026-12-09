@@ -8,7 +8,7 @@ ENV PATH="$VIRTUAL_ENV/bin:$PATH"
 ARG VLLM_SPEC="vllm==0.35.0"
 RUN pip install -U pip setuptools wheel && \
     PIP_EXTRA_INDEX_URL="https://download.pytorch.org/whl/cpu" \
-    pip install --no-cache-dir "torch==2.14.0+cpu" "torchvision==0.29.2+cpu" "openvino==2026.5.0" "transformers==5.18.0" "$VLLM_SPEC" && \
+    pip install --no-cache-dir "torch==2.14.0+cpu" "torchvision==0.29.2+cpu" "openvino==2026.5.0" "transformers==5.25.1" "$VLLM_SPEC" && \
     pip uninstall -y \
         triton \
         flashinfer-cubin flashinfer-python \

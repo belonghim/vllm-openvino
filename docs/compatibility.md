@@ -125,6 +125,8 @@ vLLM 0.35.0 (PyPI wheel, tag `4cc0dd4cb`) needs `torchvision==0.29.2` (0.29.0
 fails to resolve) and `transformers >= 5.16.1, < 5.26`. On the image built
 with those pins the smoke test passed on both frontends with every output and
 logprobs hash unchanged from 0.34.0 and throughput at or above the baseline.
+The image pins Transformers 5.25.1, the newest in that range; moving it from
+5.18.0 left every output and logprobs hash unchanged.
 On the tag, Qwen3.5 and Gemma-4 image requests worked under the Rust frontend.
 
 The copies track vLLM-side formats the plugin consumes. Since 0.33.0 the
