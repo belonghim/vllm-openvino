@@ -849,6 +849,41 @@ decode. Where the time goes, so tuning effort is not spent in the wrong place:
   k=1 / 2. vLLM 0.35.0 has the `draft_model` method, but the plugin would
   need a second model with its own KV pool and a draft loop, and the gain
   fades with concurrency as MTP's does. Not implemented.
+- **Qwen4-35B-A3B: concurrent decode waits on per-expert GEMVs.** Per-node
+  `PERF_COUNT` profile on the patched plugin (`cde763a4afd` with #40818 and
+  #40823; 8 CPUs, 32 GiB, a host that other VMs kept at 75-80% of its usual
+  speed; ms per infer):
+
+  | | prefill 2.2k | decode c1 | decode c8 |
+  |---|---|---|---|
+  | expert matmuls (`GatherMatmulCompressed`) | 6020 | 21.0 | 182 |
+  | dense matmuls (`FullyConnectedCompressed`) | 2786 | 39.5 (lm_head 13.7) | 48.1 |
+  | `GatedResidual` | 1229 | 9.1 | 15.6 |
+  | `PagedGatedDeltaNet` | 1414 | 1.6 | 10.8 |
+  | `PagedSparseAttention` | 1101 | 0.4 | 0.7 |
+  | infer | 14008 | 82.5 | 278 |
+
+  Single-stream decode is read-bound like the other models: 4 threads give
+  the 8-thread step (85.5 ms), one thread 168 ms. With 8 requests the experts
+  are 68% of the step. A step runs 8 experts x 3 matmuls x 40 layers per row,
+  each a GEMV over 0.5 MB of `u4` weights that the plugin splits over all
+  threads, one GEMV after another: 8 threads run them only 2.8x faster than
+  one (182 against 504 ms). Giving each thread whole GEMVs
+  (`~/.cache/vllm-openvino-cpu-plugin/gathermatmul-parallel-gemv-cde763a4afd.diff`,
+  not in any image) took the experts to 145-149 ms and 8 concurrent requests
+  from 25.7-31.4 to 34.2-38.1 tok/s (alternated), with every smoke-test hash
+  unchanged and the same greedy text under MTP k=2 on Qwen4 and ngram k=3 on
+  LFM2.5-8B-A1B, the two single-request ways to get several rows per step.
+  LFM2.5's 8-concurrent throughput did not move measurably (65-69 against
+  65-90 tok/s). It can enter the image only as an upstream PR on a nightly
+  that has openvinotoolkit/openvino#39241, which moved this code
+  (`0ebf55b9`, after `cde763a4afd`). Seeded `n > 1` requests are not a
+  reproducible check: their rows join the batch in one or two steps
+  depending on arrival, without the change too.
+  Prefill has one more kernel off its ceiling: without AMX
+  `PagedSparseAttention` takes its per-token SIMD path, 110 ms per layer for
+  2.2k tokens (8% of the prefill), where the tile kernels it has for AMX
+  would run matrix products.
 - **Hybrid-PA time goes to OpenVINO's GatedDeltaNet kernel.** Per-node
   `PERF_COUNT` profile on 2026.5.0 (1906-token prefill, 128-token greedy
   decode, loaded host). The CPU plugin reports each node's running average
