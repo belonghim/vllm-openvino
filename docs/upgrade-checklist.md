@@ -178,7 +178,9 @@ podman push $R:<vllm>-ov<date>-patched && podman push $R:patched
    to MTP drafts on Hybrid-PA. Set `IMAGE=<candidate-image>` to run
    it against an image built for the new version. Throughput moves with host
    load; compare against the previous commit on the same host before calling
-   a drop a regression.
+   a drop a regression. The baseline's tok/s were recorded with the host's
+   other VMs running, its usual state; with them idle the same code is
+   20-28% faster and reports `IMPROVED`.
 7. Repeat it with `SMOKE_ENV=VLLM_USE_RUST_FRONTEND=1`, and send an image
    request (Qwen3.5, Gemma-4) and a `prompt_logprobs` request under it. The
    Rust frontend has its own tokenizer, chat templates and multimodal specs
