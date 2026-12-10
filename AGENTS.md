@@ -6,6 +6,8 @@
 
 **구현 참조**: [OpenVINO GenAI](https://github.com/openvinotoolkit/openvino.genai)의 추론 로직(상태 관리, SDPA 백엔드, 하이브리드 모델 처리)을 참고하여, 동일 OpenVINO IR 모델을 vLLM OpenAI-compatible API로 서빙하는 것이 핵심 목표다.
 
+**성능 목표**: 같은 IR·같은 CPU에서 GenAI와 동급 이상이다. 추론 시간은 OpenVINO `infer` 안에 있으므로, 같은 OpenVINO 위에서는 동급이 한계이고 우위는 CPU 플러그인 패치에서 나온다(`scripts/genai-compare.sh`, `scripts/build-cpu-plugin.sh`).
+
 - **vLLM 버전**: 0.35.0
 - **OpenVINO 버전**: >= 2026.4.1 (이미지는 nightly `2027.0.0.dev20261208` 고정)
   - 이미지는 정식 릴리스 대신 OpenVINO nightly를 따라간다. 새 모델 export에 필요한 변환 패스가 릴리스보다 몇 달 먼저 들어오기 때문이다. 다만 항상 빌드 하나를 정확히 고정하고(`Containerfile`의 `OPENVINO_SPEC`), smoke-test를 통과시킨 뒤에만 올린다. 최신 nightly를 그대로 받으면 커밋 없이 OpenVINO가 바뀌어 `OUTPUT CHANGED`가 플러그인 탓인지 OpenVINO 탓인지 가를 수 없다. 절차는 `docs/upgrade-checklist.md`의 OpenVINO Upgrades를 따른다.
@@ -52,6 +54,7 @@
 - 단일·연속·동시 요청을 실제 API로 확인한다. 요청은 `localhost`가 아니라 `127.0.0.1`로 보낸다(IPv6로 풀리면 연결이 끊긴다).
 - 성능 비교는 `--cpus=8 --memory=16g`로 CPU 수와 메모리를 고정한다. 호스트 부하가 처리량을 움직이므로, 회귀 판정은 같은 호스트에서 직전 커밋과 번갈아 측정해 비교한다.
 - upstream의 깨지는 변경은 릴리스 전에 잡는다. 관련 PR이 머지되면 `--build-arg VLLM_SPEC=<per-commit 휠>`로 이미지를 빌드해 smoke-test를 돌린다(`docs/upgrade-checklist.md`).
+- CPU 플러그인 패치는 openvinotoolkit/openvino에 열려 있고 `src/plugins/intel_cpu`만 건드리는 PR만, head 커밋을 고정해 넣는다. 사설 패치는 넣지 않는다 — nightly에 들어가면 사라질 패치만 유지 비용이 0으로 수렴한다. 패치 없는 대조 빌드와 패치 빌드 모두 smoke-test 해시가 그대로여야 채택하고, `.so`는 wheel의 `libopenvino.so`와 같은 커밋에 묶이므로 `OPENVINO_SPEC`을 올리면 다시 빌드한다(`docs/upgrade-checklist.md`의 Patched CPU Plugin).
 - 상세 절차는 `docs/podman-testing.md`를 따른다.
 
 ```bash

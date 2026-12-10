@@ -113,6 +113,30 @@ before the pinned one is dropped or the image can no longer be rebuilt.
 `pyproject.toml`'s floor stays at the oldest release the plugin code works
 with; raise it only when the code needs a newer OpenVINO.
 
+## Patched CPU Plugin
+
+Decode and prefill time is inside OpenVINO's `infer`, so being faster than
+GenAI on the same OpenVINO takes CPU-plugin fixes that no nightly has yet.
+`scripts/build-cpu-plugin.sh` builds `libopenvino_intel_cpu_plugin.so` at the
+image's exact OpenVINO commit with the PRs listed in its `PATCHES` and layers
+that one file on the image (`localhost/vllm-openvino:cpu-patched`); `--base`
+builds the same commit unpatched (`...:cpu-patched-base`). The first build
+takes about 8 minutes on 24 threads, a changed patch about one.
+
+Rules:
+
+- Only PRs open in openvinotoolkit/openvino that touch nothing but
+  `src/plugins/intel_cpu`, each pinned to a head commit. No private patches:
+  every one must be on its way into a nightly, and leaves `PATCHES` once the
+  pinned nightly contains it.
+- A patch is accepted only if the smoke test keeps every output and logprobs
+  hash. Run it on the `--base` image first: that build must match the nightly
+  wheel's hashes and throughput, or a difference could come from the build
+  options instead of the patch.
+- The plugin is tied to the commit of the wheel's `libopenvino.so`. After an
+  `OPENVINO_SPEC` bump rebuild both variants and repeat the two smoke tests;
+  a PR that no longer applies has to be rebased upstream first.
+
 ## Validation
 
 1. Run `python3 -m py_compile` on changed Python files.

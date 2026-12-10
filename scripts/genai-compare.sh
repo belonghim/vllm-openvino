@@ -11,6 +11,8 @@
 set -euo pipefail
 
 IMAGE="${IMAGE:-quay.io/joopark/vllm-openvino}"
+# GenAI runs on the stock nightly when IMAGE carries a patched CPU plugin.
+GENAI_IMAGE="${GENAI_IMAGE:-$IMAGE}"
 MODEL_BASE="${MODEL_BASE:-$HOME/hf/OpenVINO}"
 GENAI_DIR="${GENAI_DIR:-$HOME/.cache/vllm-openvino-genai}"
 PROJECT_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -18,14 +20,14 @@ NAME=vllm-genai-compare
 MODELS=("$@")
 [[ ${#MODELS[@]} -gt 0 ]] || MODELS=(Qwen3-1.7B-int4-ov Qwen3.5-0.8B-int4-ov LFM2.5-8B-A1B-int4-ov)
 
-ov_version=$(podman run --rm --entrypoint python3 "$IMAGE" -c \
+ov_version=$(podman run --rm --entrypoint python3 "$GENAI_IMAGE" -c \
   "from importlib.metadata import version; print(version('openvino'))")
 # openvino 2027.0.0.dev20261208 pairs with openvino-genai 2027.0.0.0.dev20261208.
 genai_version=$(sed -E 's/^([0-9]+\.[0-9]+\.[0-9]+)(\.dev.*)?$/\1.0\2/' <<<"$ov_version")
 site="$GENAI_DIR/$genai_version"
 if [[ ! -d "$site/openvino_genai" ]]; then
   mkdir -p "$site"
-  podman run --rm --entrypoint pip -v "$site:/genai:Z" "$IMAGE" install -q --no-cache-dir \
+  podman run --rm --entrypoint pip -v "$site:/genai:Z" "$GENAI_IMAGE" install -q --no-cache-dir \
     --no-deps --target /genai --pre \
     --extra-index-url https://storage.openvinotoolkit.org/simple/wheels/nightly \
     "openvino-genai==$genai_version" "openvino-tokenizers==$genai_version"
@@ -50,7 +52,7 @@ for model in "${MODELS[@]}"; do
 
   # A --target install loses the wheel's rpath to openvino/libs.
   echo "  genai:  $(podman run --rm --name "$NAME" --cpus=8 --memory=16g --entrypoint bash \
-    -v "$site:/genai:Z" -v "$dir:/models:Z" -v "$PROJECT_ROOT/scripts:/scripts:Z" "$IMAGE" -c \
+    -v "$site:/genai:Z" -v "$dir:/models:Z" -v "$PROJECT_ROOT/scripts:/scripts:Z" "$GENAI_IMAGE" -c \
     'export PYTHONPATH=/genai LD_LIBRARY_PATH=$(python3 -c "import openvino, os; print(os.path.dirname(openvino.__file__))")/libs
      python3 /scripts/genai-bench.py genai /models 8' 2>/dev/null | tail -1)"
 done

@@ -840,7 +840,9 @@ decode. Where the time goes, so tuning effort is not spent in the wrong place:
   4.5 / 7.8; Qwen3.6-35B-A3B (4 concurrent) 76-89 / 9.7-10.5 / 22-30 ->
   26.7 / 8.3 / 16.4. The GDN node on Qwen3.5-0.8B went from 3876 to 270 ms
   per prefill and from 33 to 5.1 ms per c16 step. Re-measure the Hybrid-PA
-  rows of this document once it is in a release.
+  rows of this document once it is in a release; until then
+  `scripts/build-cpu-plugin.sh` builds it and #40823 into the image's CPU
+  plugin (Comparison with OpenVINO GenAI).
 
   With that kernel fixed, a Qwen3.5-0.8B prefill is 1707 ms, of which the
   18 `Swish` ops behind the conv take 303. The transformation leaves
@@ -1017,7 +1019,7 @@ the HTTP client, GenAI by its own `perf_metrics`. OpenVINO and GenAI
 The two are at parity, as expected from the same CPU kernels: the plugin
 is 1-4% behind on decode, which is the API server (about 1 ms per token of
 scheduling, detokenizing and streaming that GenAI's in-process number does
-not have), and 6-9% ahead on Qwen3.5 prefill. Parity is the target; a gap
+not have), and 6-9% ahead on Qwen3.5 prefill. Parity is the floor; a gap
 beyond 5% on decode or c8 after an OpenVINO or vLLM bump is a regression to
 explain. Two things made GenAI look different before they were fixed in the
 script:
@@ -1029,6 +1031,37 @@ script:
   LFM2.5-8B-A1B) and a fresh GenAI `GenerationConfig` does not. The texts
   then differ, and on a MoE model the text decides how many experts a step
   reads: c8 was 83 against 93 until the request set the penalty to 1.0.
+
+### With the patched CPU plugin
+
+Parity is the ceiling as long as both run the same kernels, so the lead has
+to come from the CPU plugin. `scripts/build-cpu-plugin.sh` rebuilds only
+`libopenvino_intel_cpu_plugin.so` at the nightly's commit (`cde763a4afd`)
+with openvinotoolkit/openvino#40818 and #40823 (both open, both ours; rules
+in `upgrade-checklist.md`, Patched CPU Plugin). The same build without the
+patches kept every smoke-test hash and the nightly's throughput (-0.6 to
++1.7%), so the build options are not what differs; with the patches every
+output and logprobs hash is again unchanged, and Qwen4-35B-A3B gave the same
+text and logprobs as on the nightly for an English, a Korean and a
+2.2k-token prompt. Same workload as above, patched plugin image against
+GenAI on the stock nightly (`IMAGE=localhost/vllm-openvino:cpu-patched
+GENAI_IMAGE=quay.io/joopark/vllm-openvino`), tok/s:
+
+| | prefill | decode | c8 |
+|---|---|---|---|
+| Qwen3.5-0.8B-int4 | 1552 / 350 | 60.2 / 55.7 | 323 / 195 |
+| Qwen3.5-2B-int4 | 786 / 285 | 30.0 / 28.3 | 185 / 134 |
+| LFM2.5-8B-A1B-int4 | 591 / 585 | 33.3 / 33.8 | 91 / 94 |
+| Qwen3-1.7B-int4 | 815 / 836 | 30.6 / 30.7 | 213 / 221 |
+
+The gain is where the patched kernels run: GatedDeltaNet models prefill
+2.8-4.4x and serve 8 concurrent requests 1.4-1.7x faster than GenAI, and
+single-stream decode moves 6-8% ahead. LFM2.5 (conv only, where #40823
+touches 3-5% of a prefill) and dense models stay at parity. Qwen4-35B-A3B
+(30 GatedDeltaNet layers; 64 GiB, `--max-num-seqs 8 --language-model-only`,
+plugin on the nightly -> patched): prefill 87 -> 214, decode 13.3 -> 14.2,
+c8 32.8 -> 41.8 tok/s. The lead lasts until the PRs reach a nightly that
+GenAI ships with; the patches then leave the script.
 
 ## Comparison with OVMS and vLLM's CPU Backend
 
