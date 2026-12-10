@@ -878,8 +878,7 @@ decode. Where the time goes, so tuning effort is not spent in the wrong place:
   65-90 tok/s). It can enter the image only as an upstream PR on a nightly
   that has openvinotoolkit/openvino#39241, which moved this code
   (`0ebf55b9`, after `cde763a4afd`). Seeded `n > 1` requests are not a
-  reproducible check: their rows join the batch in one or two steps
-  depending on arrival, without the change too.
+  reproducible check on MoE models (Known Limitations).
   Prefill has one more kernel off its ceiling: without AMX
   `PagedSparseAttention` takes its per-token SIMD path, 110 ms per layer for
   2.2k tokens (8% of the prefill), where the tile kernels it has for AMX
@@ -1272,6 +1271,14 @@ integration is released or supports the current vLLM.
 ## Known Limitations
 
 - Models without SDPA or SparseAttention ops are not supported.
+- A seed does not make `n > 1` reproducible on MoE models. vLLM adds the
+  `n` children one by one, so the first step holds either all of them or
+  only the first, and the CPU plugin computes an expert's rows as GEMVs or
+  as one GEMM by how many rows it received, which round differently. On
+  LFM2.5-8B-A1B with `seed` and `n=3`, 14 runs gave two texts, one for each
+  arrival pattern (prefix caching off); `n=1` on it and `n=1` or `n=3` on
+  the dense Qwen3-1.7B gave one text in 10 runs each. The same rounding
+  moves greedy near-ties under concurrency.
 - Qwen3.5 text-only exports (`openvino_model.xml`, `Qwen3_5ForCausalLM`) are
   rejected at startup. They build RoPE positions from the sequence length and
   leave `position_ids` unused, so after the PagedAttention transformation
