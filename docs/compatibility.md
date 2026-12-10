@@ -886,7 +886,11 @@ decode. Where the time goes, so tuning effort is not spent in the wrong place:
   LFM2.5's 8-concurrent throughput did not move measurably (65-69 against
   65-90 tok/s). It can enter the image only as an upstream PR on a nightly
   that has openvinotoolkit/openvino#39241, which moved this code
-  (`0ebf55b9`, after `cde763a4afd`). Seeded `n > 1` requests are not a
+  (`0ebf55b9`, after `cde763a4afd`). On master (`16c0b98b`) the upstream
+  `*GroupedMatMul*`, `*WeightsDecompression*`, `*MoE*` and
+  `*FullyConnected*` functional tests pass with it (3843 passed, 0 failed;
+  the 130 skips are bf16/Brgemm FC cases this host cannot run), and the
+  uneven-routing MoE cases run GEMVs and GEMMs in the same call. Seeded `n > 1` requests are not a
   reproducible check on MoE models (Known Limitations).
   Prefill has one more kernel off its ceiling: `PagedSparseAttention`
   (110 ms per layer for a 2048-token chunk, 8% of the prefill) splits its
