@@ -50,7 +50,7 @@ TORCH_COMPILE_DISABLE=1 OMP_WAIT_POLICY=PASSIVE vllm serve --model /models/<mode
 | `VLLM_OPENVINO_ENABLE_HYPER_THREADING` | `true`, `false`, `auto` | `auto` |
 | `VLLM_OPENVINO_INFERENCE_PRECISION` | `f32`, `f16`, `bf16`; unset = OpenVINO's default | unset |
 | `VLLM_OPENVINO_ENABLE_CPU_PINNING` | `true`, `false`, `auto` | `auto` |
-| `VLLM_OPENVINO_DYNAMIC_QUANTIZATION_GROUP_SIZE` | Activation quantization group for compressed matmuls. On dense models `64`/`128` give +25-40% prefill for 0.001-0.003 nats (less than the `u8` KV cache); no gain on Hybrid-PA, and on MoE little gain with a larger accuracy cost. `0` disables it. Unset = OpenVINO's 32 | unset |
+| `VLLM_OPENVINO_DYNAMIC_QUANTIZATION_GROUP_SIZE` | Activation quantization group for compressed matmuls. Unset = `64` on dense models (+12-21% prefill over OpenVINO's 32 for 0.0002-0.0025 nats, less than the `u8` KV cache) and OpenVINO's 32 on Hybrid-PA (no gain) and MoE (little gain, larger accuracy cost). `0` disables it | unset |
 | `VLLM_OPENVINO_SCHEDULING_CORE_TYPE` | Hybrid P/E-core CPUs: `PCORE_ONLY`, `ECORE_ONLY`, `ANY_CORE` | unset |
 | `VLLM_OPENVINO_LA_CACHE_INTERVAL_MULTIPLIER` | Hybrid-PA prefix caching block in 32-token KV blocks (8 = 256 tokens). `0` = OpenVINO GenAI's automatic rule. Smaller = finer prefix hits, more memory per token | `8` |
 | `VLLM_OPENVINO_MTP_DRAFT_VOCAB` | MTP draft lm_head covers token ids below this value; changes speed, not output. `0` = whole vocabulary | `32768` |
@@ -69,7 +69,7 @@ Measured on a Ryzen 9 7900 (no AMX) with an 8-CPU quota and int4 IRs; details in
 - **Prefill is compute bound** (Qwen3-1.7B ~840 tok/s at 1k tokens, 403 at 17.5k) and 2.2x slower on AVX2-only CPUs, where single-stream decode is unchanged.
 - **Hybrid-PA prefill and batched decode are bound by OpenVINO's CPU GatedDeltaNet kernel** on Qwen3.5 (62-75% of a 1.9k-token prefill, 46-62% of 16-concurrent decode), not by the matmuls. openvinotoolkit/openvino#40818 and #40823 (open) make that prefill 2.8-4.5x and the decode 1.7-2.2x faster with unchanged output. `./scripts/build-cpu-plugin.sh` builds both into the image's CPU plugin, published as `quay.io/joopark/vllm-openvino:patched` (every smoke-test hash unchanged; `:latest` stays on the stock nightly): against OpenVINO GenAI on the stock nightly, Qwen3.5-0.8B prefills at 1552 against 350 tok/s and serves 8 concurrent requests at 323 against 195; Qwen4-35B-A3B prefill goes 87 -> 214 tok/s. Dense models stay at parity with GenAI.
 - **A repeated context costs only its new tokens.** Prefix caching is on by default (OpenVINO GenAI's is off): a question appended to a served 2k-token context gets its first token in 74-101 ms on Qwen3-1.7B (3.2 s on GenAI's defaults) and in 197 ms on Qwen3.5-0.8B (2.6-2.8 s on GenAI with prefix caching on). Async scheduling is always off, because with the inline worker it only delivered every token one step late.
-- Other OpenVINO CPU properties were best at their defaults, apart from the opt-in dynamic quantization group size. Keep the KV cache at `u8`: it is the fastest and stayed within 0.007-0.016 nats of `bf16`.
+- Other OpenVINO CPU properties were best at their defaults, apart from the dynamic quantization group size, which the plugin sets to 64 on dense models. Keep the KV cache at `u8`: it is the fastest and stayed within 0.007-0.016 nats of `bf16`.
 
 ### Memory
 

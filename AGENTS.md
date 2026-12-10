@@ -57,7 +57,7 @@
 
 - 코드를 수정하면 먼저 `python3 -m py_compile`을 실행한다.
 - 런타임 변경은 빌드 없이 podman 소스 마운트로 검증한다. `pyproject.toml`이나 `Containerfile`을 바꾸면 `podman build`까지 돌린다.
-- `scripts/smoke-test.sh`가 회귀 판정의 기준이다. greedy 출력이나 logprobs 해시가 바뀌면(`OUTPUT CHANGED`, `LOGPROBS CHANGED`) OpenVINO·vLLM·IR을 바꾼 경우가 아닌 한 정확도 회귀로 본다 — 이 백엔드의 회귀는 HTTP 200과 정상 속도를 유지한 채 토큰만 틀리게 나오기 때문이다. 모델 없이 검증되는 러너 로직은 `scripts/check-logic.py`에 둔다.
+- `scripts/smoke-test.sh`가 회귀 판정의 기준이다. greedy 출력이나 logprobs 해시가 바뀌면(`OUTPUT CHANGED`, `LOGPROBS CHANGED`) OpenVINO·vLLM·IR이나 의도한 정밀도 기본값(예: dynamic quantization group)을 바꾼 경우가 아닌 한 정확도 회귀로 본다 — 이 백엔드의 회귀는 HTTP 200과 정상 속도를 유지한 채 토큰만 틀리게 나오기 때문이다. 모델 없이 검증되는 러너 로직은 `scripts/check-logic.py`에 둔다.
 - smoke-test는 변경이 닿는 범위만큼만 돌린다(아래 회귀 테스트 범위). Qwen4-35B-A3B는 16 GiB에 들어가지 않아 기본 실행에 없고 `SMOKE_MEMORY=32g SMOKE_MODELS="Qwen4-35B-A3B-int4-ov --language-model-only"`로 따로 돌린다.
 - 단일·연속·동시 요청을 실제 API로 확인한다. 요청은 `localhost`가 아니라 `127.0.0.1`로 보낸다(IPv6로 풀리면 연결이 끊긴다).
 - 성능 비교는 `--cpus=8 --memory=16g`로 CPU 수와 메모리를 고정한다. 호스트 부하가 처리량을 움직이므로, 회귀 판정은 같은 호스트에서 직전 커밋과 번갈아 측정해 비교한다.

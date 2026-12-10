@@ -172,7 +172,8 @@ podman push $R:<vllm>-ov<date>-patched && podman push $R:patched
    MTP drafts, and the MoE model LFM2.5-8B-A1B) and checks greedy sequential throughput, an output hash and an
    output-token logprobs hash against the baseline, a concurrent burst, and
    a concurrent batch mixing logprob and plain requests. `OUTPUT CHANGED` or
-   `LOGPROBS CHANGED` is expected after an OpenVINO, vLLM or IR change (review
+   `LOGPROBS CHANGED` is expected after an OpenVINO, vLLM or IR change or an intended precision
+   default change (review
    the text, then `--update-baseline`); with none of those it is a
    correctness regression. The hashes belong to the host that recorded the
    baseline (Ryzen 9 7900: AVX-512 BF16, no AMX): the CPU plugin picks the

@@ -6,15 +6,15 @@
     "total_ms": 53826,
     "total_tokens": 1280,
     "avg_tps": 23.78,
-    "output_sha": "4059f7fd621f9875",
-    "logprobs_sha": "078ef94561a97685"
+    "output_sha": "420d0a2c501d1fd9",
+    "logprobs_sha": "603139672fe0ae17"
   },
   "gemma-4-E2B-it-int4-ov": {
     "total_ms": 54134,
     "total_tokens": 1106,
     "avg_tps": 20.43,
-    "output_sha": "57f4572417471f94",
-    "logprobs_sha": "4f131fb6de2f39a2"
+    "output_sha": "c0f7950933a501ed",
+    "logprobs_sha": "d434d7b22275fa79"
   },
   "LFM3-1.7B-int4-ov": {
     "total_ms": 48320,
@@ -41,15 +41,15 @@
     "total_ms": 13498,
     "total_tokens": 883,
     "avg_tps": 65.42,
-    "output_sha": "f7989884cc273e19",
-    "logprobs_sha": "d514f539fb189d2c"
+    "output_sha": "3187c3942d95c3eb",
+    "logprobs_sha": "104fa497d8413e92"
   },
   "MiniCPM5-1B-int4-ov": {
     "total_ms": 27028,
     "total_tokens": 1280,
     "avg_tps": 47.36,
-    "output_sha": "0ab7724ffe3d6c25",
-    "logprobs_sha": "14eae3cf7c346b38"
+    "output_sha": "0146c33d322eb47f",
+    "logprobs_sha": "5f84f02894753a2a"
   },
   "LFM2.5-8B-A1B-int4-ov": {
     "total_ms": 48603,

@@ -1029,8 +1029,26 @@ decode. Where the time goes, so tuning effort is not spent in the wrong place:
   the first 300 GSM8K test questions (greedy chat, 768 tokens)
   gemma-4-26B-A4B solved 289 with `0` and 288 with 32: only 86 answers were
   identical, 2 were solved only with `0` and 1 only with 32. The shift
-  changes wording, not accuracy. Decode is unchanged. The default stays at
-  OpenVINO's 32.
+  changes wording, not accuracy. Decode is unchanged.
+  The plugin sets 64 when the variable is unset on PA models without a
+  router `TopK` (dense), and leaves OpenVINO's 32 on Hybrid-PA and MoE.
+  Teacher-forced through the serving path (48 cuts of up to 3.6k tokens of
+  this repository's README, runner source and Korean AGENTS.md; top-20 KL
+  against `0`, both sides renormalized over their top-20, token ids as keys;
+  95% paired-bootstrap interval of 64's excess over 32; 3k-token prefill, 8
+  CPUs, loaded host):
+
+  | | prefill 0 / 32 / 64 (tok/s) | KL 32 / 64 (nats) | top-1 32 / 64 | excess of 64 |
+  |---|---|---|---|---|
+  | Qwen3-1.7B int4 | 514-542 / 620-672 / 745-796 | 0.0020 / 0.0029 | 46 / 47 | +0.0008 [0.0002, 0.0016] |
+  | Qwen3-1.7B int8 | 513-534 / 636-683 / 715-773 | 0.0014 / 0.0027 | 48 / 47 | +0.0012 [0.0004, 0.0023] |
+  | gemma-4-E2B | 395-405 / 445-483 / 532-573 | 0.0110 / 0.0126 | 44 / 47 | +0.0016 [-0.0029, 0.0057] |
+  | MiniCPM5-1B | 993-1032 / 1137-1232 / 1352-1437 | 0.0020 / 0.0022 | 47 / 47 | +0.0002 [-0.0006, 0.0009] |
+  | Qwen2.5-Coder-0.5B | 1699-1918 / 1892-2265 / 2104-2637 | 0.0015 / 0.0022 | 46 / 48 | +0.0007 [0.0001, 0.0013] |
+  | Phi-3.5-mini | 211-216 / 256-262 / 297-310 | 0.0054 / 0.0079 | 46 / 48 | +0.0025 [-0.0034, 0.0115] |
+
+  Phi-3.5-mini's worst cut grows from 0.061 to 0.251 nats; elsewhere the
+  maximum stays within 0.02 of 32's.
 - **MoE expert matmuls run without that quantization.** On LFM2.5-8B-A1B
   `GatherMatmulCompressed` is 67% of a 1904-token prefill (2.18 of 3.27 s)
   and 83% of a 16-concurrent decode step (110 of 133 ms). 92% of the prefill

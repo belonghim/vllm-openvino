@@ -459,6 +459,12 @@ class OpenVINOCausalLM(nn.Module):
                 cpu_hint[hints.enable_cpu_pinning()] = enable_pinning
 
             dq_group_size = envs.VLLM_OPENVINO_DYNAMIC_QUANTIZATION_GROUP_SIZE
+            # Dense models: 64 gives +12-21% prefill over OpenVINO's 32 for
+            # 0.0002-0.0025 nats (docs/compatibility.md). Hybrid-PA gains
+            # nothing; MoE (router TopK) gains little at a larger cost.
+            if (dq_group_size is None and self.model_type == ATTENTION_ONLY
+                    and not any(op.get_type_name() == "TopK" for op in ov_model.get_ops())):
+                dq_group_size = 64
             if dq_group_size is not None:
                 cpu_hint["DYNAMIC_QUANTIZATION_GROUP_SIZE"] = dq_group_size
 
