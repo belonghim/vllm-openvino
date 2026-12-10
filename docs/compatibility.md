@@ -846,9 +846,18 @@ decode. Where the time goes, so tuning effort is not spent in the wrong place:
   per extra verified row and a 13.5 ms draft step (408 MB read per token)
   that is 26.1 / 26.4 / 29.1 ms per token, 1.16x at best; a draft lm_head
   cut to the MTP draft vocabulary (about 9 ms) would reach 1.29x / 1.36x at
-  k=1 / 2. vLLM 0.35.0 has the `draft_model` method, but the plugin would
-  need a second model with its own KV pool and a draft loop, and the gain
-  fades with concurrency as MTP's does. Not implemented.
+  k=1 / 2. vLLM 0.35.0 accepts an IR directory as the `draft_model`
+  (only the plugin's method check rejects it), and upstream runs the draft
+  on the target's block table with its KV as extra layers, which is how the
+  MTP layer is already served here: a draft would need its IR loaded next to
+  the target, its KV layers appended to the cache spec, and a proposer that
+  each step re-feeds the committed tokens plus the sampled one and then
+  chains k-1 single tokens, with no per-request state. Blocks filled by a
+  request that takes no drafts would carry no draft KV, so a later prefix
+  hit on them drafts worse (verification keeps the output exact). Not
+  implemented: 1.16x is single-stream on dense models only and fades with
+  concurrency as MTP's does, the vocabulary cut needs a token list no draft
+  IR ships, and it needs a smaller IR with the target's vocabulary.
 - **Qwen4-35B-A3B: concurrent decode waits on per-expert GEMVs.** Per-node
   `PERF_COUNT` profile on the patched plugin (`cde763a4afd` with #40818 and
   #40823; 8 CPUs, 32 GiB, a host that other VMs kept at 75-80% of its usual
