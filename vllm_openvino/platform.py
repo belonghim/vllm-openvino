@@ -351,12 +351,13 @@ class OpenVinoPlatform(Platform):
                 raise ValueError(
                     "OpenVINO does not support draft_temperature_scale; MTP "
                     "drafts for sampled requests use the target temperature.")
-        if speculative_config is not None:
-            # Drafts go back to the scheduler through take_draft_token_ids,
-            # which needs synchronous scheduling; async scheduling sends -1
-            # placeholders instead of the drafts (vLLM enables it for
-            # ngram by default).
-            vllm_config.scheduler_config.async_scheduling = False
+        # The worker runs inline in the EngineCore, so async scheduling
+        # overlaps nothing: it only holds each step's tokens until the next
+        # step has run (one step of TTFT, a whole prefill chunk when another
+        # request is prefilling). Speculative decoding needs it off as well:
+        # drafts go back through take_draft_token_ids, and async scheduling
+        # sends -1 placeholders instead.
+        vllm_config.scheduler_config.async_scheduling = False
 
         precision_key = envs.VLLM_OPENVINO_KV_CACHE_PRECISION
         cache_dtype = envs.KV_CACHE_PRECISION_MAP.get((precision_key or "").lower())

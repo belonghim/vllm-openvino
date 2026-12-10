@@ -14,6 +14,8 @@ IMAGE="${IMAGE:-quay.io/joopark/vllm-openvino}"
 # GenAI runs on the stock nightly when IMAGE carries a patched CPU plugin.
 GENAI_IMAGE="${GENAI_IMAGE:-$IMAGE}"
 MODEL_BASE="${MODEL_BASE:-$HOME/hf/OpenVINO}"
+# GenAI's SchedulerConfig default is off; 1 gives it the plugin's default.
+GENAI_PREFIX_CACHING="${GENAI_PREFIX_CACHING:-1}"
 GENAI_DIR="${GENAI_DIR:-$HOME/.cache/vllm-openvino-genai}"
 PROJECT_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 NAME=vllm-genai-compare
@@ -54,5 +56,5 @@ for model in "${MODELS[@]}"; do
   echo "  genai:  $(podman run --rm --name "$NAME" --cpus=8 --memory=16g --entrypoint bash \
     -v "$site:/genai:Z" -v "$dir:/models:Z" -v "$PROJECT_ROOT/scripts:/scripts:Z" "$GENAI_IMAGE" -c \
     'export PYTHONPATH=/genai LD_LIBRARY_PATH=$(python3 -c "import openvino, os; print(os.path.dirname(openvino.__file__))")/libs
-     python3 /scripts/genai-bench.py genai /models 8' 2>/dev/null | tail -1)"
+     python3 /scripts/genai-bench.py genai /models 8 $1' _ "$GENAI_PREFIX_CACHING" 2>/dev/null | tail -1)"
 done

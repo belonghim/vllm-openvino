@@ -78,7 +78,7 @@ podman run --replace -d --name vllm-server -p 8080:8080 --cpus=8 --memory=16g \
 - **bf16은 numpy 변환 전에 float32로** (`_as_numpy_no_copy()`) — OpenVINO는 bf16 numpy를 받지 않는다.
 - **`execute_model`과 `sample_tokens`를 합치지 않는다** — `execute_model`은 logits까지만 계산하고, `sample_tokens(grammar_output)`이 grammar bitmask를 적용한 뒤 샘플링한다(upstream 워커 계약). 구조화 출력이 이 경계에 의존한다.
 - **KV spec의 page 크기는 OpenVINO cache shape에서 계산한다** — vLLM은 spec의 page 크기로 블록 수를 정하고, 플러그인은 그 수만큼 실제 크기 블록을 할당한다. u8 key의 scale/zero-point 행처럼 spec이 모르는 바이트는 `page_size_padded`로 넣는다. 어긋나면 풀이 예산보다 조용히 커진다.
-- **speculative decoding은 동기 스케줄링에 의존한다** — ngram·MTP 모두 draft를 `take_draft_token_ids`로 돌려주므로 platform이 `async_scheduling`을 끈다. 켜지면 scheduler가 draft 대신 `-1`을 보낸다. sampled 요청의 MTP draft는 q를 함께 보관해 검증에 쓴다.
+- **`async_scheduling`은 항상 끈다** — 워커가 EngineCore 안에서 inline으로 돌아 겹칠 작업이 없고, 켜면 각 step의 토큰이 다음 step이 끝난 뒤에야 나가 TTFT가 한 step 늦어진다. speculative decoding도 여기에 의존한다: ngram·MTP 모두 draft를 `take_draft_token_ids`로 돌려주는데, 켜지면 scheduler가 draft 대신 `-1`을 보낸다. sampled 요청의 MTP draft는 q를 함께 보관해 검증에 쓴다.
 - **Qwen4 indexer cache는 KV block table을 공유한다** — `PagedQSAIndexer`의 cache 3종(`index_key_cache`, `index_block_rope_cache`, `block_index_keys_cache`)은 KV와 같은 블록 번호로 접근하므로, 바이트를 attention page에 넣고 KV 블록 수만큼 할당한다. 빠지면 풀이 예산보다 커지거나 블록 번호가 cache 밖을 가리킨다.
 - **n-gram embedding은 토큰마다 직전 두 토큰으로 만든다** — 프롬프트 앞은 EOS로 채운다(GenAI `qwen4_exp`). chunk·preemption·draft 위치가 바뀌어도 `token_ids_cpu`에서 다시 계산하므로 별도 state를 두지 않는다.
 - **MTP는 추가 KV 레이어에 의존한다** — MTP KV는 메인 레이어 뒤의 레이어라 메인 모델에는 `kv_caches[:num_main_kv_layers]`만 넘긴다. Qwen4 MTP의 indexer cache는 이름이 메인과 겹치므로 `mtp/` 접두사로 구분해 MTP 요청에만 넘기고, MTP 입력 hidden은 lm_head 입력이 아니라 rt_info `mtp_hidden_states`가 가리키는 노드다.

@@ -2,10 +2,11 @@
 """One workload for the plugin's API and for OpenVINO GenAI on the same IR.
 
   genai-bench.py api                 # against a running server on 127.0.0.1:8080
-  genai-bench.py genai <model_dir> <threads>   # in-process, with openvino_genai importable
+  genai-bench.py genai <model_dir> <threads> <prefix caching 0|1>   # in-process
 
 Prints one JSON line: prefill tok/s of a ~2k-token prompt, single-stream
-decode tok/s and the total tok/s of 8 concurrent requests. Prompts are raw
+decode tok/s, the total tok/s of 8 concurrent requests, and the median TTFT
+(ms) of 4 questions appended to a ~2k-token context that was served once. Prompts are raw
 (no chat template) and greedy with ignore_eos and no repetition penalty (vLLM
 would take one from generation_config.json), so both sides run the same
 tokens until a near-tie flips; on MoE models the text decides which experts a
@@ -30,6 +31,12 @@ def long_prompt(nonce: int) -> str:
     lines += [f"Entry {i}: crate {i * 37 % 1000} holds {i * 13 % 97} units of part {i * 7 % 311}."
               for i in range(100)]
     return "\n".join(lines) + "\nSummary:"
+
+
+def followups(nonce: int) -> list[str]:
+    context = long_prompt(nonce)
+    return [context] + [f"{context} done.\nQuestion {i}: what does crate {i * 37} hold?\nAnswer:"
+                        for i in range(1, 5)]
 
 
 def burst_prompts() -> list[str]:
@@ -76,11 +83,15 @@ def bench_api() -> dict:
     with ThreadPoolExecutor(BURST) as ex:
         outs = list(ex.map(lambda p: stream(p, BURST_TOKENS), burst_prompts()))
     burst = sum(o[3] for o in outs) / (time.perf_counter() - start)
+    context, *questions = followups(100)
+    stream(context, 2)
+    repeat = [stream(q, 2)[0] * 1000 for q in questions]
     return {"prompt_tokens": n_in, "prefill": statistics.median(prefill),
-            "decode": statistics.median(decode), "burst": burst}
+            "decode": statistics.median(decode), "burst": burst,
+            "repeat_ttft_ms": statistics.median(repeat)}
 
 
-def bench_genai(model_dir: str, threads: int) -> dict:
+def bench_genai(model_dir: str, threads: int, prefix_caching: bool) -> dict:
     import os
     import openvino_genai as ov_genai
 
@@ -95,6 +106,7 @@ def bench_genai(model_dir: str, threads: int) -> dict:
     sched = ov_genai.SchedulerConfig()
     sched.cache_size = 4
     sched.max_num_batched_tokens = 2048
+    sched.enable_prefix_caching = prefix_caching
     pipe = ov_genai.ContinuousBatchingPipeline(
         model_dir, sched, "CPU", {"INFERENCE_NUM_THREADS": threads})
     # A VLM export has no openvino_model.xml and takes an image list per prompt.
@@ -120,13 +132,17 @@ def bench_genai(model_dir: str, threads: int) -> dict:
     outs = generate(burst_prompts(), BURST_TOKENS)
     # perf_metrics of a batched call count the whole batch in every result.
     burst = len(outs) * BURST_TOKENS / (time.perf_counter() - start)
+    context, *questions = followups(100)
+    generate([context], 2)
+    repeat = [generate([q], 2)[0].perf_metrics.get_ttft().mean for q in questions]
     return {"prompt_tokens": n_in, "prefill": statistics.median(prefill),
-            "decode": statistics.median(decode), "burst": burst}
+            "decode": statistics.median(decode), "burst": burst,
+            "repeat_ttft_ms": statistics.median(repeat)}
 
 
 if __name__ == "__main__":
     if sys.argv[1] == "api":
         result = bench_api()
     else:
-        result = bench_genai(sys.argv[2], int(sys.argv[3]))
+        result = bench_genai(sys.argv[2], int(sys.argv[3]), sys.argv[4] == "1")
     print(json.dumps({k: round(v, 1) for k, v in result.items()}))

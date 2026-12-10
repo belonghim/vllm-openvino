@@ -580,10 +580,11 @@ is the one the draft was drawn from (one-hot for n-gram), so the output
 follows p alone. Drafts are proposed only for requests without penalties,
 `logit_bias`, `allowed_token_ids`, `bad_words`, `min_tokens`, logprobs, or
 structured output; other requests in the batch use the normal sampler.
-Drafts return through `take_draft_token_ids`, so the platform turns async
-scheduling off for both methods: vLLM 0.34 enables it for ngram, and the
-scheduler then sends `-1` placeholders instead of the drafts, which accepted
-no draft and changed greedy output. Model
+Drafts return through `take_draft_token_ids`, which needs the synchronous
+scheduling the platform sets for every model (Performance Profile): vLLM
+0.34 enables async scheduling for ngram, and the scheduler then sends `-1`
+placeholders instead of the drafts, which accepted no draft and changed
+greedy output. Model
 `generation_config.json` defaults count: LFM2.5 ships `repetition_penalty:
 1.05`, so no request drafts unless it sets `repetition_penalty=1.0` or the
 server runs with `--generation-config vllm`.
@@ -788,7 +789,16 @@ decode. Where the time goes, so tuning effort is not spent in the wrong place:
   was not worth a thread pool for at most 1.5% of a step.
   Async scheduling overlaps nothing here: the UniProcExecutor runs the worker
   inline unless it returns an `AsyncModelRunnerOutput`, so scheduling and
-  output processing are serial with `infer`. They are too small to move to a
+  output processing are serial with `infer`. It costs latency instead:
+  `step_with_batch_queue` returns a step's outputs only once its two-deep
+  queue is full, and with an inline worker that is after the next step has
+  run, so every token reached the client one step late. The platform
+  therefore turns `async_scheduling` off for every model: on Qwen3-1.7B the
+  first token of a 7-token prompt came after 47-52 ms instead of 93-96, and
+  of a prefix hit on a 2.1k-token context after 68-77 ms instead of 119-130,
+  with 8-concurrent throughput unchanged (169.7-177.5 against 171.7-180.4
+  tok/s, alternated, on a loaded host) and every smoke-test hash unchanged.
+  Scheduling and output processing are too small to move to a
   worker thread: 0.2 / 0.5 / 0.8 ms of 15 / 23 / 49 ms steps at 1 / 16 / 64
   greedy requests on Qwen2.5-Coder-0.5B, 1.8 of 150 ms on Qwen3-1.7B at 64.
 - **Infer calls pass `share_outputs=True`.** The Python `InferRequest.infer`
@@ -1066,6 +1076,28 @@ script:
   LFM2.5-8B-A1B) and a fresh GenAI `GenerationConfig` does not. The texts
   then differ, and on a MoE model the text decides how many experts a step
   reads: c8 was 83 against 93 until the request set the penalty to 1.0.
+
+### Repeated context
+
+The script's last number is the median TTFT of 4 questions appended to a
+2k-token context that was served once, the shape of chat turns and RAG over
+one document. Patched plugin image against GenAI on the stock nightly, on a
+host that other VMs kept at 75-80% of its usual speed (ms):
+
+| | plugin | GenAI, prefix caching on | GenAI default (off) |
+|---|---|---|---|
+| Qwen3-1.7B-int4 | 74-101 | 66-80 | 3210 |
+| Qwen3.5-0.8B-int4 | 197 | 2607-2790 | - |
+| LFM2.5-8B-A1B-int4 | 357 | 343-347 | - |
+
+Prefix caching is on by default here and off in GenAI's `SchedulerConfig`,
+which is the 30-40x on the dense model for a user who changes nothing. With
+it on, dense and LFM2.5 are close (with async scheduling still on, which
+held the first token for one step, the plugin took 119-126, 222 and 397),
+and Qwen3.5 stays 13x ahead: GenAI recomputed about 740
+tokens of the context, the plugin's 256-token checkpoints
+(`VLLM_OPENVINO_LA_CACHE_INTERVAL_MULTIPLIER`) at most 255, on the patched
+kernels. Re-measure the dense row on a quiet host.
 
 ### With the patched CPU plugin
 
