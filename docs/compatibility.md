@@ -900,7 +900,9 @@ decode. Where the time goes, so tuning effort is not spent in the wrong place:
   2048-token budget, stays at 173-193 ms. `TBB_PARTITIONER=AUTO` balances it
   as well (631-645 ms) but slows `GatedResidual` from 1230 to 1630 ms. The
   change is not AMX-specific, since the AMX tile items are split the same
-  way, and like the GEMV fix it is in no image until it is an upstream PR.
+  way. It is openvinotoolkit/openvino#40984 (open, ours) and the third
+  entry of `PATCHES`: the patched build kept every smoke-test hash, Qwen4's
+  included, and the upstream `*SparsePA*` functional tests pass.
   The SIMD kernels themselves are register-blocked FMA loops; what is left
   without AMX is their f32 arithmetic.
 - **Hybrid-PA time goes to OpenVINO's GatedDeltaNet kernel.** Per-node

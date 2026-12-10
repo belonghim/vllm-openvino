@@ -15,6 +15,7 @@ set -euo pipefail
 PATCHES=(
   "40818 b1e0d29cfbeaa7f0b27c8a2475d823874c200d67"  # PagedGatedDeltaNet: q/k once per token
   "40823 368491b31e854f62ac522db53891c3f1c3f94911"  # PagedCausalConv1D: taps from input rows
+  "40984 4dd8cec6a124d7e5914042c58e3e70c983e8d2c3"  # PagedSparseAttention: items interleaved over threads
 )
 
 IMAGE="${IMAGE:-quay.io/joopark/vllm-openvino}"
@@ -41,11 +42,13 @@ fi
 
 git -C "$src" checkout -q -- src/plugins/intel_cpu
 if [[ $variant == patched ]]; then
+  git -C "$OV_SRC" fetch -q origin master
   for patch in "${PATCHES[@]}"; do
     read -r pr head <<<"$patch"
     git -C "$OV_SRC" cat-file -e "$head^{commit}" 2>/dev/null \
       || git -C "$OV_SRC" fetch -q origin "refs/pull/$pr/head"
-    base=$(git -C "$src" merge-base "$head" HEAD)
+    # The PR's own changes: its branch may start after the image's commit.
+    base=$(git -C "$src" merge-base "$head" origin/master)
     # Sources only: the PRs' test changes reach outside the plugin target.
     git -C "$src" diff "$base" "$head" -- src/plugins/intel_cpu/src | git -C "$src" apply
     echo "  applied #$pr $head"
