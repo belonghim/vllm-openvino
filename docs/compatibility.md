@@ -888,10 +888,21 @@ decode. Where the time goes, so tuning effort is not spent in the wrong place:
   that has openvinotoolkit/openvino#39241, which moved this code
   (`0ebf55b9`, after `cde763a4afd`). Seeded `n > 1` requests are not a
   reproducible check on MoE models (Known Limitations).
-  Prefill has one more kernel off its ceiling: without AMX
-  `PagedSparseAttention` takes its per-token SIMD path, 110 ms per layer for
-  2.2k tokens (8% of the prefill), where the tile kernels it has for AMX
-  would run matrix products.
+  Prefill has one more kernel off its ceiling: `PagedSparseAttention`
+  (110 ms per layer for a 2048-token chunk, 8% of the prefill) splits its
+  (token, head pack) items over the threads in token order. A causal token
+  attends its past, so with the static TBB partitioner this model compiles
+  to, the thread holding the last tokens gets nearly twice the average work.
+  Giving each thread every eighth item instead takes the ten layers from
+  1094-1119 to 679-711 ms per 2048-token chunk (3% of the prefill) with the
+  same text and logprobs on 2.3k-token prompts and unchanged smoke-test
+  hashes; the 246-token second chunk, whose tokens all attend the full
+  2048-token budget, stays at 173-193 ms. `TBB_PARTITIONER=AUTO` balances it
+  as well (631-645 ms) but slows `GatedResidual` from 1230 to 1630 ms. The
+  change is not AMX-specific, since the AMX tile items are split the same
+  way, and like the GEMV fix it is in no image until it is an upstream PR.
+  The SIMD kernels themselves are register-blocked FMA loops; what is left
+  without AMX is their f32 arithmetic.
 - **Hybrid-PA time goes to OpenVINO's GatedDeltaNet kernel.** Per-node
   `PERF_COUNT` profile on 2026.5.0 (1906-token prefill, 128-token greedy
   decode, loaded host). The CPU plugin reports each node's running average
