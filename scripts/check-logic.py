@@ -11,7 +11,7 @@ import torch
 
 import vllm_openvino.worker_v1.openvino_worker_v1  # noqa: F401 (must import)
 from vllm_openvino.worker_v1.openvino_model_runner_v1 import (
-    OpenVINOModelRunnerV1 as Runner, apply_grammar_bitmask)
+    OpenVINOModelRunnerV1 as Runner, apply_grammar_bitmask, fill_ngram_history)
 
 rng = np.random.default_rng(0)
 failures = []
@@ -228,6 +228,23 @@ check("fast sampler penalties", all(
         ([0.3, -0.7], [0.11, -0.4], [1.05, 1.0]),
         ([1.5, 0.0, 0.0], [0.0, 0.0, 0.2], [1.0, 1.2, 1.0]),
     )))
+
+
+
+def ngram_history_case(splits, pad=7):
+    """Chunked rows against the whole-sequence definition."""
+    tokens = rng.integers(100, 200, size=splits[-1])
+    padded = np.concatenate([[pad, pad], tokens])
+    want = np.stack([padded[:-2], padded[1:-1]], axis=1)
+    got = np.empty_like(want)
+    for lo, hi in zip((0, ) + splits, splits):
+        fill_ngram_history(got[lo:hi], tokens, lo, pad)
+    return np.array_equal(got, want)
+
+
+check("ngram history across chunk splits", all(
+    ngram_history_case(splits) for splits in (
+        (1, ), (9, ), (1, 2, 3, 9), (2, 9), (5, 6, 7), (8, 9))))
 
 print("FAIL: " + ", ".join(failures) if failures else "logic checks passed")
 sys.exit(1 if failures else 0)

@@ -29,6 +29,9 @@
 - 개정 이력과 불필요한 작업 메타데이터는 남기지 않는다.
 - 잘못된 정보는 삭제한다. 현재 판단에 필요한 상태, 제약, 검증 결과만 간결하게 기록한다.
 - 측정값과 구현 세부는 `docs/compatibility.md`와 README에 둔다. 이 파일에는 규칙과 그 이유만 둔다.
+
+### 작업 흐름
+
 - 시작시 git pull 하고, 완료시 git push 까지 진행한다.
 
 ## 주요 파일
@@ -44,13 +47,18 @@
 | `worker_v1/openvino_worker_v1.py` | 워커 — warmup, 로드 후 KV 풀 산정, 캐시 할당 |
 | `worker_v1/openvino_model_runner_v1.py` | ModelRunner — 입력 준비, 추론, 샘플링 |
 | `sampler.py` | CPU 샘플러 — V1 `Sampler` 대체, fast path (`VLLM_OPENVINO_FAST_SAMPLER`) |
-| `worker_v1/mtp_proposer.py` | MTP drafter — Qwen3.5/3.6 `openvino_mtp_model.xml` |
+| `worker_v1/input_batch.py` | `InputBatch`, `CachedRequestState` — 요청별 토큰·샘플링 상태 |
+| `worker_v1/ngram_proposer.py` | n-gram drafter |
+| `worker_v1/mtp_proposer.py` | MTP drafter — Qwen3.5/3.6/4 `openvino_mtp_model.xml` |
+| `scripts/smoke-test.sh`, `scripts/check-logic.py` | 회귀 게이트(해시·처리량 baseline), 모델 없는 러너 로직 검사 |
+| `scripts/genai-compare.sh`, `scripts/build-cpu-plugin.sh` | GenAI 대비 측정, 패치 CPU 플러그인 이미지 빌드 |
 
 ## 검증
 
 - 코드를 수정하면 먼저 `python3 -m py_compile`을 실행한다.
 - 런타임 변경은 빌드 없이 podman 소스 마운트로 검증한다. `pyproject.toml`이나 `Containerfile`을 바꾸면 `podman build`까지 돌린다.
 - `scripts/smoke-test.sh`가 회귀 판정의 기준이다. greedy 출력이나 logprobs 해시가 바뀌면(`OUTPUT CHANGED`, `LOGPROBS CHANGED`) OpenVINO·vLLM·IR을 바꾼 경우가 아닌 한 정확도 회귀로 본다 — 이 백엔드의 회귀는 HTTP 200과 정상 속도를 유지한 채 토큰만 틀리게 나오기 때문이다. 모델 없이 검증되는 러너 로직은 `scripts/check-logic.py`에 둔다.
+- Qwen4-35B-A3B는 16 GiB에 들어가지 않아 기본 실행에 없다. OpenVINO·CPU 플러그인 패치나 sparse attention·n-gram·MTP 코드를 바꾸면 `SMOKE_MEMORY=32g SMOKE_MODELS="Qwen4-35B-A3B-int4-ov --language-model-only"`로 따로 돌린다.
 - 단일·연속·동시 요청을 실제 API로 확인한다. 요청은 `localhost`가 아니라 `127.0.0.1`로 보낸다(IPv6로 풀리면 연결이 끊긴다).
 - 성능 비교는 `--cpus=8 --memory=16g`로 CPU 수와 메모리를 고정한다. 호스트 부하가 처리량을 움직이므로, 회귀 판정은 같은 호스트에서 직전 커밋과 번갈아 측정해 비교한다.
 - upstream의 깨지는 변경은 릴리스 전에 잡는다. 관련 PR이 머지되면 `--build-arg VLLM_SPEC=<per-commit 휠>`로 이미지를 빌드해 smoke-test를 돌린다(`docs/upgrade-checklist.md`).

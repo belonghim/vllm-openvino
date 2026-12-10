@@ -42,6 +42,12 @@ MODELS=(
   # MoE: GatherMatmulCompressed, the CPU plugin's expert kernels.
   "LFM2.5-8B-A1B-int4-ov"
 )
+# Models that do not fit the default run, ';'-separated in the same format,
+# e.g. SMOKE_MEMORY=32g SMOKE_MODELS="Qwen4-35B-A3B-int4-ov --language-model-only".
+# Runs only these (no preemption or draft checks); --update-baseline then
+# adds them to the baseline instead of replacing it.
+[[ -n "${SMOKE_MODELS:-}" ]] && IFS=';' read -ra MODELS <<< "$SMOKE_MODELS"
+SMOKE_MEMORY="${SMOKE_MEMORY:-16g}"
 CONCURRENT_REQUESTS=4
 
 QUESTIONS=(
@@ -96,7 +102,7 @@ run_model_perf() {
   cleanup_container
 
   podman run --replace -d --name "$CONTAINER_NAME" \
-    -p 8080:8080 --cpus=8 --memory=16g \
+    -p 8080:8080 --cpus=8 --memory="$SMOKE_MEMORY" \
     -v "$PROJECT_ROOT/vllm_openvino:/opt/app-root/vllm_openvino:Z" \
     -v "$model_dir:/models:Z" \
     "${SMOKE_ENV_ARGS[@]}" \
@@ -224,7 +230,10 @@ TOPS = [5, 0, 2, 1]
 
 def chat(q, top):
     body = {"model": "/models", "messages": [{"role": "user", "content": q}],
-            "max_tokens": 16, "temperature": 0, "repetition_penalty": 1.0}
+            "max_tokens": 16, "temperature": 0, "repetition_penalty": 1.0,
+            # Qwen4's </think> is a special token: it gets a logprob row and
+            # would otherwise be missing from the content.
+            "skip_special_tokens": False}
     if top is not None:
         body.update(logprobs=True, top_logprobs=top)
     req = urllib.request.Request(url + "/v1/chat/completions", json.dumps(body).encode(),
@@ -410,14 +419,25 @@ main() {
       any_failed=true
     fi
   done
-  run_preemption_check || any_failed=true
-  run_spec_prefix_check || any_failed=true
+  if [[ -z "${SMOKE_MODELS:-}" ]]; then
+    run_preemption_check || any_failed=true
+    run_spec_prefix_check || any_failed=true
+  fi
 
   echo ""
   echo "Results saved: $RESULTS_FILE"
 
   if [[ "$UPDATE_BASELINE" == "true" ]]; then
-    cp "$RESULTS_FILE" "$BASELINE_FILE"
+    if [[ -n "${SMOKE_MODELS:-}" && -f "$BASELINE_FILE" ]]; then
+      python3 - "$RESULTS_FILE" "$BASELINE_FILE" <<'PYEOF'
+import json, sys
+new, base = (json.load(open(path)) for path in sys.argv[1:3])
+base.update({model: data for model, data in new.items() if not model.startswith('_')})
+json.dump(base, open(sys.argv[2], 'w'), indent=2)
+PYEOF
+    else
+      cp "$RESULTS_FILE" "$BASELINE_FILE"
+    fi
     echo "Baseline updated: $BASELINE_FILE"
     [[ "$any_failed" == true ]] && exit 1
     exit 0

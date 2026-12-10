@@ -184,3 +184,15 @@ podman push $R:<vllm>-ov<date>-patched && podman push $R:patched
    Rust frontend has its own tokenizer, chat templates and multimodal specs
    and does not call `Platform.validate_request`; vLLM plans to make it the
    default, so record what changed in `compatibility.md` (Known Limitations).
+8. Qwen4-35B-A3B does not fit the default run's 16 GiB. After an OpenVINO
+   bump, a CPU-plugin patch or a change to the sparse-attention, n-gram or
+   MTP code, run it on its own (about 10 minutes; the baseline has its entry,
+   and `--update-baseline` here adds to the baseline instead of replacing
+   it). Judge it by the hashes: its tok/s follows how much of the 40 GB of
+   weights and n-gram table is already in the page cache (the entry was
+   recorded cold on a loaded host, 7.5 tok/s against 13 warm):
+
+   ```bash
+   SMOKE_MEMORY=32g SMOKE_MODELS="Qwen4-35B-A3B-int4-ov --language-model-only" \
+     IMAGE=<image> ./scripts/smoke-test.sh
+   ```

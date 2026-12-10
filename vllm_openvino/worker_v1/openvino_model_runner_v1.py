@@ -28,6 +28,19 @@ from vllm.v1.core.sched.output import SchedulerOutput
 logger = init_logger(__name__)
 
 
+def fill_ngram_history(rows: np.ndarray, token_ids: np.ndarray,
+                       num_computed: int, pad: int) -> None:
+    """rows[i] = the two tokens before token num_computed + i, pad before the prompt."""
+    num_tokens = rows.shape[0]
+    lo = max(0, num_computed - 2)
+    context = token_ids[lo:num_computed + num_tokens - 1]
+    if lo > num_computed - 2:
+        context = np.concatenate(
+            [np.full(lo - num_computed + 2, pad), context])
+    rows[:, 0] = context[:num_tokens]
+    rows[:, 1] = context[1:]
+
+
 def apply_grammar_bitmask(logits: torch.Tensor, req_ids: list[str],
                           spec_tokens: dict[str, list[int]],
                           grammar_output) -> None:
@@ -589,14 +602,10 @@ class OpenVINOModelRunnerV1:
             self._input_tokens_buf[token_idx:token_idx + num_tokens] = \
                 self.input_batch.token_ids_cpu[req_index, num_computed:num_tokens_total]
             if self._ngram_history_buf is not None:
-                lo = max(0, num_computed - 2)
-                context = self.input_batch.token_ids_cpu[req_index, lo:num_tokens_total - 1]
-                if lo > num_computed - 2:
-                    context = np.concatenate(
-                        [np.full(lo - num_computed + 2, self._ngram_pad), context])
-                rows = self._ngram_history_buf[token_idx:token_idx + num_tokens]
-                rows[:, 0] = context[:num_tokens]
-                rows[:, 1] = context[1:]
+                fill_ngram_history(
+                    self._ngram_history_buf[token_idx:token_idx + num_tokens],
+                    self.input_batch.token_ids_cpu[req_index],
+                    num_computed, self._ngram_pad)
             self._req_token_start[req_id] = token_idx
             if req_id in self._mm_req_ids:
                 req_spans[req_id] = (token_idx, num_computed, num_tokens)

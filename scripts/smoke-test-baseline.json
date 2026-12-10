@@ -57,5 +57,12 @@
     "avg_tps": 32.43,
     "output_sha": "8d05382beda4519a",
     "logprobs_sha": "61b6e19b90822278"
+  },
+  "Qwen4-35B-A3B-int4-ov (--language-model-only)": {
+    "total_ms": 170965,
+    "total_tokens": 1280,
+    "avg_tps": 7.49,
+    "output_sha": "7d717b19b7b8f0e7",
+    "logprobs_sha": "7daf828aab29c909"
   }
 }
