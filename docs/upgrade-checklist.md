@@ -129,10 +129,12 @@ Rules:
   `src/plugins/intel_cpu`, each pinned to a head commit. No private patches:
   every one must be on its way into a nightly, and leaves `PATCHES` once the
   pinned nightly contains it.
-- A patch is accepted only if the smoke test keeps every output and logprobs
-  hash. Run it on the `--base` image first: that build must match the nightly
-  wheel's hashes and throughput, or a difference could come from the build
-  options instead of the patch.
+- A patch is accepted only if the smoke test (default list and Qwen4) keeps
+  every output and logprobs hash on the patched image.
+- The `--base` image is checked once per `OPENVINO_SPEC`, not per patch: that
+  build must match the nightly wheel's hashes and throughput, or a difference
+  could come from the build options instead of the patch. It does not change
+  when `PATCHES` does.
 - The plugin is tied to the commit of the wheel's `libopenvino.so`. After an
   `OPENVINO_SPEC` bump rebuild both variants and repeat the two smoke tests;
   a PR that no longer applies has to be rebased upstream first.
@@ -159,7 +161,11 @@ podman push $R:<vllm>-ov<date>-patched && podman push $R:patched
 4. For runtime changes, verify single, sequential, and concurrent requests.
 5. Compare logs for import errors, signature errors, cache allocation errors,
    and unexpected path selection.
-6. Run `scripts/smoke-test.sh`. It first runs `check-vllm-imports.py` and
+6. Run `scripts/smoke-test.sh`, scoped by the table in `AGENTS.md` (회귀 테스트
+   범위): the full list for shared runner code, an image push or a version
+   bump, and otherwise only the configurations of the path the change
+   touches, copied from the script's `MODELS` into `SMOKE_MODELS`
+   (`;`-separated; this skips the preemption and draft checks). It first runs `check-vllm-imports.py` and
    `check-logic.py` (the runner's model-free logic against brute-force
    references) in the image, then starts each serving path (PagedAttention,
    Hybrid-PA with block checkpoints, Hybrid-PA with prefix caching off and
@@ -186,9 +192,9 @@ podman push $R:<vllm>-ov<date>-patched && podman push $R:patched
    Rust frontend has its own tokenizer, chat templates and multimodal specs
    and does not call `Platform.validate_request`; vLLM plans to make it the
    default, so record what changed in `compatibility.md` (Known Limitations).
-8. Qwen4-35B-A3B does not fit the default run's 16 GiB. After an OpenVINO
-   bump, a CPU-plugin patch or a change to the sparse-attention, n-gram or
-   MTP code, run it on its own (about 10 minutes; the baseline has its entry,
+8. Qwen4-35B-A3B does not fit the default run's 16 GiB. Before an image
+   push, after an OpenVINO or vLLM bump or a CPU-plugin patch, and after a
+   change to the sparse-attention, n-gram or MTP code, run it on its own (about 10 minutes; the baseline has its entry,
    and `--update-baseline` here adds to the baseline instead of replacing
    it). Judge it by the hashes: its tok/s follows how much of the 40 GB of
    weights and n-gram table is already in the page cache (the entry was

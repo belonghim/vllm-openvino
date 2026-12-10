@@ -58,11 +58,11 @@
 - 코드를 수정하면 먼저 `python3 -m py_compile`을 실행한다.
 - 런타임 변경은 빌드 없이 podman 소스 마운트로 검증한다. `pyproject.toml`이나 `Containerfile`을 바꾸면 `podman build`까지 돌린다.
 - `scripts/smoke-test.sh`가 회귀 판정의 기준이다. greedy 출력이나 logprobs 해시가 바뀌면(`OUTPUT CHANGED`, `LOGPROBS CHANGED`) OpenVINO·vLLM·IR을 바꾼 경우가 아닌 한 정확도 회귀로 본다 — 이 백엔드의 회귀는 HTTP 200과 정상 속도를 유지한 채 토큰만 틀리게 나오기 때문이다. 모델 없이 검증되는 러너 로직은 `scripts/check-logic.py`에 둔다.
-- Qwen4-35B-A3B는 16 GiB에 들어가지 않아 기본 실행에 없다. OpenVINO·CPU 플러그인 패치나 sparse attention·n-gram·MTP 코드를 바꾸면 `SMOKE_MEMORY=32g SMOKE_MODELS="Qwen4-35B-A3B-int4-ov --language-model-only"`로 따로 돌린다.
+- smoke-test는 변경이 닿는 범위만큼만 돌린다(아래 회귀 테스트 범위). Qwen4-35B-A3B는 16 GiB에 들어가지 않아 기본 실행에 없고 `SMOKE_MEMORY=32g SMOKE_MODELS="Qwen4-35B-A3B-int4-ov --language-model-only"`로 따로 돌린다.
 - 단일·연속·동시 요청을 실제 API로 확인한다. 요청은 `localhost`가 아니라 `127.0.0.1`로 보낸다(IPv6로 풀리면 연결이 끊긴다).
 - 성능 비교는 `--cpus=8 --memory=16g`로 CPU 수와 메모리를 고정한다. 호스트 부하가 처리량을 움직이므로, 회귀 판정은 같은 호스트에서 직전 커밋과 번갈아 측정해 비교한다.
 - upstream의 깨지는 변경은 릴리스 전에 잡는다. 관련 PR이 머지되면 `--build-arg VLLM_SPEC=<per-commit 휠>`로 이미지를 빌드해 smoke-test를 돌린다(`docs/upgrade-checklist.md`).
-- CPU 플러그인 패치는 openvinotoolkit/openvino에 열려 있고 `src/plugins/intel_cpu`만 건드리는 PR만, head 커밋을 고정해 넣는다. 사설 패치는 넣지 않는다 — nightly에 들어가면 사라질 패치만 유지 비용이 0으로 수렴한다. 패치 없는 대조 빌드와 패치 빌드 모두 smoke-test 해시가 그대로여야 채택하고, `.so`는 wheel의 `libopenvino.so`와 같은 커밋에 묶이므로 `OPENVINO_SPEC`을 올리면 다시 빌드한다(`docs/upgrade-checklist.md`의 Patched CPU Plugin).
+- CPU 플러그인 패치는 openvinotoolkit/openvino에 열려 있고 `src/plugins/intel_cpu`만 건드리는 PR만, head 커밋을 고정해 넣는다. 사설 패치는 넣지 않는다 — nightly에 들어가면 사라질 패치만 유지 비용이 0으로 수렴한다. 패치 없는 패치 빌드의 smoke-test 해시가 그대로여야 채택하고(대조 빌드는 `OPENVINO_SPEC`마다 한 번 확인한다), `.so`는 wheel의 `libopenvino.so`와 같은 커밋에 묶이므로 `OPENVINO_SPEC`을 올리면 다시 빌드한다(`docs/upgrade-checklist.md`의 Patched CPU Plugin).
 - 상세 절차는 `docs/podman-testing.md`를 따른다.
 
 ```bash
@@ -74,6 +74,23 @@ podman run --replace -d --name vllm-server -p 8080:8080 --cpus=8 --memory=16g \
   quay.io/joopark/vllm-openvino \
   --port=8080 --model <model_dir> --max-model-len 4096
 ```
+
+### 회귀 테스트 범위
+
+전체 실행은 약 18분, Qwen4는 약 10분이 더 든다. 커밋마다 전부 돌리지 않고 변경이 닿는 경로의 구성만 `SMOKE_MODELS`(`;` 구분)로 돌리되, 밖으로 나가는 것(이미지 푸시)과 모든 경로를 바꾸는 것(OpenVINO·vLLM)은 항상 전체로 막는다. 범위를 잘못 골라 놓친 회귀는 이 전체 실행에서 잡힌다.
+
+| 변경 | 실행 |
+|------|------|
+| 문서, 측정 스크립트, baseline 처리량 | 없음 |
+| 한 경로·한 기능에 한정된 런타임 코드 | 해당 구성만 (`SMOKE_MODELS`) |
+| 러너 공통부 — 스케줄링·선점·샘플러·`InputBatch`·KV 풀·`platform.py` | 전체 |
+| 이미지 푸시, `OPENVINO_SPEC`·`VLLM_SPEC`·`Containerfile`·`pyproject.toml` | 전체 + Qwen4 |
+| CPU 플러그인 패치 추가·변경 | 패치 빌드로 전체 + Qwen4 |
+
+- 경로별 구성: PA는 `Qwen3-1.7B-int4-ov`(Gemma-4 입력은 `gemma-4-E2B-it-int4-ov`), Hybrid-PA는 `Qwen3.5-0.8B-int4-ov`와 `LFM3-1.7B-int4-ov`, MTP는 Qwen3.5의 MTP 구성, MoE는 `LFM2.5-8B-A1B-int4-ov`, sparse attention·n-gram·Qwen4 MTP는 Qwen4. 구성 문자열은 `scripts/smoke-test.sh`의 `MODELS`에서 그대로 가져온다.
+- `SMOKE_MODELS` 실행은 선점 검사와 draft 옆 prefix hit 검사를 건너뛴다. 그 둘이 걸리는 변경은 러너 공통부로 보고 전체를 돌린다. 정적 검사(`check-logic.py`)는 어느 실행에서나 돈다.
+- 어느 경로에 닿는지 확신이 없으면 전체를 돌린다.
+- 패치 없는 대조 빌드는 패치를 바꿔도 달라지지 않으므로 `OPENVINO_SPEC`마다 한 번만 돌린다.
 
 ## 깨지기 쉬운 규칙
 
