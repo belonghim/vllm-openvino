@@ -77,8 +77,10 @@ git -C "$src" diff --stat -- src/plugins/intel_cpu >"$out/patches.txt"
 [[ $variant == base ]] && TAG="$TAG-base"
 libs=$(podman run --rm --entrypoint python3 "$IMAGE" -c \
   "import openvino, os; print(os.path.dirname(openvino.__file__) + '/libs/')")
+[[ $variant == patched ]] && applied="${PATCHES[*]}" || applied=""
 podman build -q -t "$TAG" -f - "$out" >/dev/null <<EOF
 FROM $IMAGE
 COPY libopenvino_intel_cpu_plugin.so $libs
+LABEL openvino.cpu-plugin.commit="$commit" openvino.cpu-plugin.patches="$applied"
 EOF
 echo "Built $TAG; check it with IMAGE=$TAG $PROJECT_ROOT/scripts/smoke-test.sh"

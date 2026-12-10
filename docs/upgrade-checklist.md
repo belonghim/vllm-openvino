@@ -137,6 +137,20 @@ Rules:
   `OPENVINO_SPEC` bump rebuild both variants and repeat the two smoke tests;
   a PR that no longer applies has to be rebased upstream first.
 
+Published tags: the stock nightly image is
+`quay.io/joopark/vllm-openvino:<vllm>-ov<nightly date>` (`0.35.0-ov20261208`)
+and the patched one adds `-patched`; `:patched` moves to the newest patched
+image. The image labels `openvino.cpu-plugin.commit` and
+`openvino.cpu-plugin.patches` name the commit and the PR heads. `:latest`
+stays on the stock nightly until the patched image has also passed the
+smoke test on an AVX2-only and an AMX host.
+
+```bash
+R=quay.io/joopark/vllm-openvino
+podman tag localhost/vllm-openvino:cpu-patched $R:<vllm>-ov<date>-patched $R:patched
+podman push $R:<vllm>-ov<date>-patched && podman push $R:patched
+```
+
 ## Validation
 
 1. Run `python3 -m py_compile` on changed Python files.
