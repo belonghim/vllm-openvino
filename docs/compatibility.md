@@ -879,7 +879,7 @@ decode. Where the time goes, so tuning effort is not spent in the wrong place:
   threads, one GEMV after another: 8 threads run them only 2.8x faster than
   one (182 against 504 ms). Giving each thread whole GEMVs
   (`~/.cache/vllm-openvino-cpu-plugin/gathermatmul-parallel-gemv-cde763a4afd.diff`,
-  not in any image) took the experts to 145-149 ms and 8 concurrent requests
+  openvinotoolkit/openvino#40985, open, ours; not in any image) took the experts to 145-149 ms and 8 concurrent requests
   from 25.7-31.4 to 34.2-38.1 tok/s (alternated), with every smoke-test hash
   unchanged and the same greedy text under MTP k=2 on Qwen4 and ngram k=3 on
   LFM2.5-8B-A1B, the two single-request ways to get several rows per step.
