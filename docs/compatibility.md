@@ -808,6 +808,37 @@ decode. Where the time goes, so tuning effort is not spent in the wrong place:
   is flat from 4 to 24 threads (33.5-34.5 ms), so a single stream needs ~4
   CPUs; only reading fewer bytes makes it faster. On MoE models
   `GatherMatmulCompressed` is 62-78% of node time.
+- **Dense and PagedAttention kernels have no waste left to remove.**
+  Per-node `PERF_COUNT` profile on `2027.0.0.dev20261208` (8 CPUs, ms per
+  infer):
+
+  | | prefill 2.1k | decode c1 | decode c8 | prefill chunk at 6-14k | decode at 13.8k |
+  |---|---|---|---|---|---|
+  | Qwen3-1.7B: compressed matmuls | 1066 | 28.7 (lm_head 6.8) | 31.3 (lm_head 7.0) | 1917 | 29.9 |
+  | Qwen3-1.7B: PagedAttention | 178 | 1.0 | 1.9 | 1952 | 29.8 |
+  | LFM2.5-8B-A1B: expert matmuls | 1891 | 14.8 | 67.3 | - | - |
+  | LFM2.5-8B-A1B: dense matmuls | 521 | 12.0 (lm_head 5.8) | 13.1 | - | - |
+
+  Decode reads at the bandwidth limit everywhere: the tied `u8` lm_head
+  (311 MB on Qwen3-1.7B) takes 6.8 ms, 45 GB/s, and is 22% of a single-stream
+  step; at 13.8k context PagedAttention reads ~0.8 GB of `u8` KV in 29.8 ms.
+  Long-context prefill attention runs at ~1.9 TFLOP/s, the matmul ceiling.
+  More rows are almost free on a dense model (8 rows cost 34 ms against 30
+  for one), which is what speculative decoding uses, and cost 4.6x on the
+  MoE experts. So an exact gain on dense models can only come from fewer
+  target forwards per token.
+- **A draft model would give dense models about 1.2-1.35x, single stream.**
+  Qwen3-0.6B-int4 as the draft for Qwen3-1.7B-int4 (6 chat prompts in
+  English, Python/bash and Korean, 256 greedy tokens each; the draft's
+  next token compared at every position of the target's text): it agrees on
+  70% of positions (62-77% per prompt), so k=1 / 2 / 3 drafts yield 1.70 /
+  2.21 / 2.47 tokens per target forward. With a 30.3 ms target step, 0.55 ms
+  per extra verified row and a 13.5 ms draft step (408 MB read per token)
+  that is 26.1 / 26.4 / 29.1 ms per token, 1.16x at best; a draft lm_head
+  cut to the MTP draft vocabulary (about 9 ms) would reach 1.29x / 1.36x at
+  k=1 / 2. vLLM 0.35.0 has the `draft_model` method, but the plugin would
+  need a second model with its own KV pool and a draft loop, and the gain
+  fades with concurrency as MTP's does. Not implemented.
 - **Hybrid-PA time goes to OpenVINO's GatedDeltaNet kernel.** Per-node
   `PERF_COUNT` profile on 2026.5.0 (1906-token prefill, 128-token greedy
   decode, loaded host). The CPU plugin reports each node's running average
@@ -1024,6 +1055,10 @@ beyond 5% on decode or c8 after an OpenVINO or vLLM bump is a regression to
 explain. Two things made GenAI look different before they were fixed in the
 script:
 
+- GenAI's `SchedulerConfig` defaults to `enable_prefix_caching=False` and
+  `max_num_batched_tokens=256`; the script gives it 2048-token chunks like
+  the plugin and uses a new prompt every run, so prefix caching, on by
+  default in the plugin, plays no part in these numbers.
 - GenAI does not read the cgroup CPU quota. Without
   `INFERENCE_NUM_THREADS=8` its LFM2.5-8B-A1B c8 was 65 tok/s instead of 93;
   the plugin caps the threads itself.
