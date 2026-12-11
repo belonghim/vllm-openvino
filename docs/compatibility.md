@@ -3,8 +3,11 @@
 ## Requirements
 
 - vLLM `0.35.0`
-- OpenVINO `>= 2026.4.1`; the image pins nightly `2027.0.0.dev20261208`
-  (see OpenVINO Upgrades in `upgrade-checklist.md`). It passed the smoke test
+- OpenVINO `>= 2026.4.1`; the image pins nightly `2027.0.0.dev20261210`
+  (`4f69002a305`, see OpenVINO Upgrades in `upgrade-checklist.md`). It kept
+  every smoke-test hash of `2027.0.0.dev20261208`, Qwen4's included, although
+  it brings the native GroupedMatMul (#39241) that LFM2.5 and Qwen4 run on.
+  `dev20261208` passed the smoke test
   with every output and logprobs hash unchanged from `2026.5.0`, and
   Qwen3-1.7B single-stream decode was the same (30.1-30.3 against 30.3-30.5
   tok/s, alternated). 2026.5 is the oldest release with the MoE prefill fix
@@ -879,14 +882,17 @@ decode. Where the time goes, so tuning effort is not spent in the wrong place:
   threads, one GEMV after another: 8 threads run them only 2.8x faster than
   one (182 against 504 ms). Giving each thread whole GEMVs
   (`~/.cache/vllm-openvino-cpu-plugin/gathermatmul-parallel-gemv-cde763a4afd.diff`,
-  openvinotoolkit/openvino#40985, open, ours; not in any image) took the experts to 145-149 ms and 8 concurrent requests
+  openvinotoolkit/openvino#40985, open, ours) took the experts to 145-149 ms and 8 concurrent requests
   from 25.7-31.4 to 34.2-38.1 tok/s (alternated), with every smoke-test hash
   unchanged and the same greedy text under MTP k=2 on Qwen4 and ngram k=3 on
   LFM2.5-8B-A1B, the two single-request ways to get several rows per step.
   LFM2.5's 8-concurrent throughput did not move measurably (65-69 against
-  65-90 tok/s). It can enter the image only as an upstream PR on a nightly
-  that has openvinotoolkit/openvino#39241, which moved this code
-  (`0ebf55b9`, after `cde763a4afd`). On master (`16c0b98b`) the upstream
+  65-90 tok/s). openvinotoolkit/openvino#39241 moved this code
+  (`0ebf55b9`, after `cde763a4afd`), so the PR is on master and entered
+  `PATCHES` with the `dev20261210` pin: there, against the same patched build
+  without it, Qwen4 8-concurrent decode went from 27.6-34.2 to 32.4-38.4
+  tok/s (two alternations), and the full smoke test and Qwen4 kept every
+  hash. On master (`16c0b98b`) the upstream
   `*GroupedMatMul*`, `*WeightsDecompression*`, `*MoE*` and
   `*FullyConnected*` functional tests pass with it (3843 passed, 0 failed;
   the 130 skips are bf16/Brgemm FC cases this host cannot run), and the
@@ -1140,8 +1146,14 @@ is 1-4% behind on decode, which is the API server (about 1 ms per token of
 scheduling, detokenizing and streaming that GenAI's in-process number does
 not have), and 6-9% ahead on Qwen3.5 prefill. Parity is the floor; a gap
 beyond 5% on decode or c8 after an OpenVINO or vLLM bump is a regression to
-explain. Two things made GenAI look different before they were fixed in the
-script:
+explain. On `2027.0.0.dev20261210`, with the plugin's group-64 dynamic
+quantization on dense models, two runs on a loaded host (tok/s, plugin /
+GenAI): Qwen3-1.7B prefill 782-818 / 691-702, decode 23.5-24.3 / 24.7-24.9,
+c8 175-183 / 176-182; Qwen3.5-0.8B decode 41.6-42.9 / 43.0-43.8, c8
+154-158 / 150-152; LFM2.5-8B-A1B (one run) decode 26.3 / 27.6, c8 74.8 /
+73.7. The first run put decode 5-6% behind on all three and the second
+0-2%, so the gap moves with the host. Two things made GenAI look different
+before they were fixed in the script:
 
 - GenAI's `SchedulerConfig` defaults to `enable_prefix_caching=False` and
   `max_num_batched_tokens=256`; the script gives it 2048-token chunks like

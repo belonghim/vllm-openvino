@@ -16,6 +16,7 @@ PATCHES=(
   "40818 b1e0d29cfbeaa7f0b27c8a2475d823874c200d67"  # PagedGatedDeltaNet: q/k once per token
   "40823 368491b31e854f62ac522db53891c3f1c3f94911"  # PagedCausalConv1D: taps from input rows
   "40984 4dd8cec6a124d7e5914042c58e3e70c983e8d2c3"  # PagedSparseAttention: items interleaved over threads
+  "40985 5945d2072b49280a6ad6865b412e04d53ba4cd73"  # GatherMatmul: per-row GEMVs in parallel
 )
 
 IMAGE="${IMAGE:-quay.io/joopark/vllm-openvino}"

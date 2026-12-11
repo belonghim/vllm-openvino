@@ -7,7 +7,7 @@ ENV PATH="$VIRTUAL_ENV/bin:$PATH"
 # Pre-release check: --build-arg VLLM_SPEC=<wheel URL linked from wheels.vllm.ai/<commit>/vllm/>
 ARG VLLM_SPEC="vllm==0.35.0"
 # A pinned OpenVINO nightly; try a newer one with --build-arg OPENVINO_SPEC=openvino==<version>
-ARG OPENVINO_SPEC="openvino==2027.0.0.dev20261208"
+ARG OPENVINO_SPEC="openvino==2027.0.0.dev20261210"
 RUN pip install -U pip setuptools wheel && \
     PIP_EXTRA_INDEX_URL="https://download.pytorch.org/whl/cpu https://storage.openvinotoolkit.org/simple/wheels/nightly" \
     pip install --no-cache-dir "torch==2.14.0+cpu" "torchvision==0.29.2+cpu" "$OPENVINO_SPEC" "transformers==5.25.1" "$VLLM_SPEC" && \

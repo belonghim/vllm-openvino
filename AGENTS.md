@@ -9,7 +9,7 @@
 **성능 목표**: 같은 IR·같은 CPU에서 GenAI와 동급 이상이다. 추론 시간은 OpenVINO `infer` 안에 있으므로, 같은 OpenVINO 위에서는 동급이 한계이고 우위는 CPU 플러그인 패치에서 나온다(`scripts/genai-compare.sh`, `scripts/build-cpu-plugin.sh`).
 
 - **vLLM 버전**: 0.35.0
-- **OpenVINO 버전**: >= 2026.4.1 (이미지는 nightly `2027.0.0.dev20261208` 고정)
+- **OpenVINO 버전**: >= 2026.4.1 (이미지는 nightly `2027.0.0.dev20261210` 고정)
   - 이미지는 정식 릴리스 대신 OpenVINO nightly를 따라간다. 새 모델 export에 필요한 변환 패스가 릴리스보다 몇 달 먼저 들어오기 때문이다. 다만 항상 빌드 하나를 정확히 고정하고(`Containerfile`의 `OPENVINO_SPEC`), smoke-test를 통과시킨 뒤에만 올린다. 최신 nightly를 그대로 받으면 커밋 없이 OpenVINO가 바뀌어 `OUTPUT CHANGED`가 플러그인 탓인지 OpenVINO 탓인지 가를 수 없다. 절차는 `docs/upgrade-checklist.md`의 OpenVINO Upgrades를 따른다.
 - **플러그인 등록**: `pyproject.toml`의 `[project.entry-points."vllm.platform_plugins"]`
 
