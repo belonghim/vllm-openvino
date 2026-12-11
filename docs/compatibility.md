@@ -915,6 +915,20 @@ decode. Where the time goes, so tuning effort is not spent in the wrong place:
   included, and the upstream `*SparsePA*` functional tests pass.
   The SIMD kernels themselves are register-blocked FMA loops; what is left
   without AMX is their f32 arithmetic.
+  `GatedResidual` (the hyper-connection mix, 80 nodes, 1.18-1.21 s of a
+  2048-token chunk, 10%) has no such fix. Timed inside the executor (patched
+  `4f69002a305`, 256-row tiles, ms per chunk over the 80 nodes): down GEMM
+  (8192 -> 256) 443-453, up GEMM (256 -> 8192) 422-428, the two RMSNorm
+  passes 130-138, mix 56-60, inject GEMM (8192 -> 4) 128-130. The two
+  GEMMs run at about 1.5 TFLOP/s, and larger tiles make every step slower
+  (2048-row tiles: down 563-582, RMSNorm 441, mix 341-348), since the f32
+  tile buffers then leave the cache. The inject GEMM costs as much as one
+  64-column block of the down GEMM for 4 columns. Computing it outside
+  oneDNN would change its arithmetic, and so the output hashes, to save
+  about 1% of the prefill; deriving the bf16 RMSNorm copy from the f32 one
+  would save at most another 0.5%. Neither is worth a PR.
+  `VLLM_OPENVINO_DYNAMIC_QUANTIZATION_GROUP_SIZE=0` does not change the
+  picture (down 374-381, up 465-476, inject 114-119).
 - **Hybrid-PA time goes to OpenVINO's GatedDeltaNet kernel.** Per-node
   `PERF_COUNT` profile on 2026.5.0 (1906-token prefill, 128-token greedy
   decode, loaded host). The CPU plugin reports each node's running average
