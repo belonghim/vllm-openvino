@@ -278,10 +278,6 @@ class OpenVinoPlatform(Platform):
             raise ImportError(
                 "OpenVINO is required but not installed. "
                 "Install with: pip install openvino>=2026.4.1")
-        if envs.VLLM_OPENVINO_DEVICE != "CPU":
-            raise ValueError(
-                f"VLLM_OPENVINO_DEVICE={envs.VLLM_OPENVINO_DEVICE} is not "
-                "supported: the OpenVINO backend runs on CPU only.")
 
         _cap_torch_threads()
 

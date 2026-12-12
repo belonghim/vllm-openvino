@@ -856,15 +856,9 @@ decode. Where the time goes, so tuning effort is not spent in the wrong place:
   per extra verified row and a 13.5 ms draft step (408 MB read per token)
   that is 26.1 / 26.4 / 29.1 ms per token, 1.16x at best; a draft lm_head
   cut to the MTP draft vocabulary (about 9 ms) would reach 1.29x / 1.36x at
-  k=1 / 2. vLLM 0.35.0 accepts an IR directory as the `draft_model`
-  (only the plugin's method check rejects it), and upstream runs the draft
-  on the target's block table with its KV as extra layers, which is how the
-  MTP layer is already served here: a draft would need its IR loaded next to
-  the target, its KV layers appended to the cache spec, and a proposer that
-  each step re-feeds the committed tokens plus the sampled one and then
-  chains k-1 single tokens, with no per-request state. Blocks filled by a
-  request that takes no drafts would carry no draft KV, so a later prefix
-  hit on them drafts worse (verification keeps the output exact). Not
+  k=1 / 2. vLLM 0.35.0 accepts an IR directory as the `draft_model` (only
+  the plugin's method check rejects it), and it would be served like the
+  MTP layer: draft KV as extra layers on the target's block table. Not
   implemented: 1.16x is single-stream on dense models only and fades with
   concurrency as MTP's does, the vocabulary cut needs a token list no draft
   IR ships, and it needs a smaller IR with the target's vocabulary.
@@ -888,23 +882,19 @@ decode. Where the time goes, so tuning effort is not spent in the wrong place:
   each a GEMV over 0.5 MB of `u4` weights that the plugin splits over all
   threads, one GEMV after another: 8 threads run them only 2.8x faster than
   one (182 against 504 ms). Giving each thread whole GEMVs
-  (`~/.cache/vllm-openvino-cpu-plugin/gathermatmul-parallel-gemv-cde763a4afd.diff`,
-  openvinotoolkit/openvino#40985, open, ours) took the experts to 145-149 ms and 8 concurrent requests
-  from 25.7-31.4 to 34.2-38.1 tok/s (alternated), with every smoke-test hash
-  unchanged and the same greedy text under MTP k=2 on Qwen4 and ngram k=3 on
-  LFM2.5-8B-A1B, the two single-request ways to get several rows per step.
-  LFM2.5's 8-concurrent throughput did not move measurably (65-69 against
-  65-90 tok/s). openvinotoolkit/openvino#39241 moved this code
-  (`0ebf55b9`, after `cde763a4afd`), so the PR is on master and entered
-  `PATCHES` with the `dev20261210` pin: there, against the same patched build
-  without it, Qwen4 8-concurrent decode went from 27.6-34.2 to 32.4-38.4
-  tok/s (two alternations), and the full smoke test and Qwen4 kept every
-  hash. On master (`16c0b98b`) the upstream
-  `*GroupedMatMul*`, `*WeightsDecompression*`, `*MoE*` and
-  `*FullyConnected*` functional tests pass with it (3843 passed, 0 failed;
-  the 130 skips are bf16/Brgemm FC cases this host cannot run), and the
-  uneven-routing MoE cases run GEMVs and GEMMs in the same call. Seeded `n > 1` requests are not a
-  reproducible check on MoE models (Known Limitations).
+  (openvinotoolkit/openvino#40985, open, ours, in `PATCHES`) took the
+  experts to 145-149 ms. On the `dev20261210` pin, against the same patched
+  build without it, Qwen4 8-concurrent decode went from 27.6-34.2 to
+  32.4-38.4 tok/s (two alternations); the full smoke test and Qwen4 kept
+  every hash, and MTP k=2 on Qwen4 and ngram k=3 on LFM2.5-8B-A1B, the two
+  single-request ways to get several rows per step, kept their greedy text.
+  LFM2.5's 8-concurrent throughput did not move measurably. On master
+  (`16c0b98b`) the upstream `*GroupedMatMul*`, `*WeightsDecompression*`,
+  `*MoE*` and `*FullyConnected*` functional tests pass with it (3843 passed,
+  0 failed; the 130 skips are bf16/Brgemm FC cases this host cannot run),
+  and the uneven-routing MoE cases run GEMVs and GEMMs in the same call.
+  Seeded `n > 1` requests are not a reproducible check on MoE models (Known
+  Limitations).
   What is left of the 8-concurrent expert time is per-row arithmetic, not
   bandwidth, and little of it is avoidable. 8 concurrent essay prompts
   (62 steps x 40 layers) picked 38.8 distinct experts per layer for 64
@@ -915,8 +905,8 @@ decode. Where the time goes, so tuning effort is not spent in the wrong place:
   with its weights in cache, added 60-62% to that phase (30.1-30.4 ->
   48.2-49.2 s over the run, same output), so a GEMV is mostly `u4`
   decompression and arithmetic, and only the 39% of rows that repeat an
-  expert another row already uses could save part of it: at most about 10% of 8-concurrent
-  throughput on these prompts, about 3% with uniform routing. oneDNN's GEMM
+  expert another row already uses could save part of it: at most about 10%
+  of 8-concurrent throughput on these prompts, about 3% with uniform routing. oneDNN's GEMM
   does not get there: sending experts with 2 or more rows to it took c8
   from 37 to 35 tok/s, all of them to 25-26, and all-GEMV left it at 37.5.
   A kernel that decompresses an expert once for its 2-8 rows would belong
@@ -1004,11 +994,9 @@ decode. Where the time goes, so tuning effort is not spent in the wrong place:
   openvinotoolkit/openvino#40824 reports the executor (a bare `Swish` on
   `[?, 6144, 1]` with 1906 rows: 18.0 ms, 2.1 ms with a static shape).
   Output and logprobs hashes are unchanged on every smoke-test configuration
-  and on Qwen3.5-2B. On stock 2026.5.0, alternated with the previous commit
-  (3 x 1906-token prefill / 16 concurrent x 128 tokens, seconds):
-  Qwen3.5-0.8B 16.7-16.8 / 10.0-10.2 -> 16.0-16.2 / 9.6, Qwen3.5-2B
-  20.8-22.0 / 12.8-13.7 -> 19.5 / 12.6-12.8; LFM2.5-8B-A1B has no such
-  `Swish` and is unchanged. With #40818 the prefill goes 1707 -> 1467 ms.
+  and on Qwen3.5-2B; on stock 2026.5.0 it cut 3 x 1906-token prefill by
+  4-11% and 16-concurrent decode by 2-8% on Qwen3.5-0.8B and 2B, and with #40818 the prefill goes
+  1707 -> 1467 ms.
   `PagedCausalConv1D` itself (271-283 ms of that prefill) shifts its state
   per channel and re-converts the weights on every token.
   openvinotoolkit/openvino#40823 (open, ours) reads the taps from the input

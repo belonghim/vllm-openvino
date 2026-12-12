@@ -67,7 +67,6 @@ run_config() {
         --memory=16g \
         -v "$PROJECT_ROOT/vllm_openvino:/opt/app-root/vllm_openvino:Z" \
         -v "$MODEL_DIR:/models:Z" \
-        -e VLLM_OPENVINO_DEVICE=CPU \
         -e VLLM_OPENVINO_CPU_THREADS_NUM="$threads" \
         -e TORCH_COMPILE_DISABLE=1 \
         --entrypoint python3 \

@@ -416,84 +416,82 @@ class OpenVINOCausalLM(nn.Module):
             draft_ids = prepare_mtp_models(ov_model, mtp_model, model_config)
             if draft_ids is not None:
                 self.mtp_draft_ids = torch.from_numpy(draft_ids)
-        ov_device = envs.VLLM_OPENVINO_DEVICE
+        ov_device = "CPU"
 
         perf_mode = envs.VLLM_OPENVINO_PERFORMANCE_MODE
-        ov_device_upper = ov_device.upper()
         perf_hint = {hints.performance_mode: hints.PerformanceMode.LATENCY} \
             if perf_mode == "LATENCY" else {hints.performance_mode: hints.PerformanceMode.THROUGHPUT}
         paged_attention_kv_precision: ov.Type | None = None
 
-        if ov_device_upper == "CPU":
-            cpu_hint: dict[str, Any] = {}
+        cpu_hint: dict[str, Any] = {}
 
-            cpu_threads_num, thread_limit_reason = cpu_thread_limit()
-            if cpu_threads_num:
-                logger.info(
-                    "[OV-LOADER] Capping OpenVINO inference threads to %d (%s). "
-                    "Set VLLM_OPENVINO_CPU_THREADS_NUM explicitly to override.",
-                    cpu_threads_num, thread_limit_reason)
-                # AVX2-only CPUs are often compute-bound; capping threads can
-                # reduce oversubscription and improve stable token throughput.
-                cpu_hint[props.inference_num_threads] = cpu_threads_num
+        cpu_threads_num, thread_limit_reason = cpu_thread_limit()
+        if cpu_threads_num:
+            logger.info(
+                "[OV-LOADER] Capping OpenVINO inference threads to %d (%s). "
+                "Set VLLM_OPENVINO_CPU_THREADS_NUM explicitly to override.",
+                cpu_threads_num, thread_limit_reason)
+            # AVX2-only CPUs are often compute-bound; capping threads can
+            # reduce oversubscription and improve stable token throughput.
+            cpu_hint[props.inference_num_threads] = cpu_threads_num
 
-            num_streams = envs.VLLM_OPENVINO_NUM_STREAMS
-            if isinstance(num_streams, int) and num_streams > 0:
-                # Multiple streams can increase throughput on CPUs by enabling
-                # parallel infer request execution.
-                cpu_hint[props.num_streams] = num_streams
-            elif num_streams == "AUTO":
-                # Keep OpenVINO stream heuristic (default behavior).
-                pass
+        num_streams = envs.VLLM_OPENVINO_NUM_STREAMS
+        if isinstance(num_streams, int) and num_streams > 0:
+            # Multiple streams can increase throughput on CPUs by enabling
+            # parallel infer request execution.
+            cpu_hint[props.num_streams] = num_streams
+        elif num_streams == "AUTO":
+            # Keep OpenVINO stream heuristic (default behavior).
+            pass
 
-            enable_ht = envs.VLLM_OPENVINO_ENABLE_HYPER_THREADING
-            if enable_ht is not None:
-                cpu_hint[hints.enable_hyper_threading()] = enable_ht
+        enable_ht = envs.VLLM_OPENVINO_ENABLE_HYPER_THREADING
+        if enable_ht is not None:
+            cpu_hint[hints.enable_hyper_threading()] = enable_ht
 
-            inference_prec = envs.VLLM_OPENVINO_INFERENCE_PRECISION
-            if inference_prec is not None:
-                cpu_hint[hints.inference_precision] = inference_prec
+        inference_prec = envs.VLLM_OPENVINO_INFERENCE_PRECISION
+        if inference_prec is not None:
+            cpu_hint[hints.inference_precision] = inference_prec
 
-            enable_pinning = envs.VLLM_OPENVINO_ENABLE_CPU_PINNING
-            if enable_pinning is not None:
-                cpu_hint[hints.enable_cpu_pinning()] = enable_pinning
+        enable_pinning = envs.VLLM_OPENVINO_ENABLE_CPU_PINNING
+        if enable_pinning is not None:
+            cpu_hint[hints.enable_cpu_pinning()] = enable_pinning
 
-            dq_group_size = envs.VLLM_OPENVINO_DYNAMIC_QUANTIZATION_GROUP_SIZE
-            # Dense models: 64 gives +12-21% prefill over OpenVINO's 32 for
-            # 0.0002-0.0025 nats (docs/compatibility.md). Hybrid-PA gains
-            # nothing; MoE (router TopK) gains little at a larger cost.
-            if (dq_group_size is None and self.model_type == ATTENTION_ONLY
-                    and not any(op.get_type_name() == "TopK" for op in ov_model.get_ops())):
-                dq_group_size = 64
-            if dq_group_size is not None:
-                cpu_hint["DYNAMIC_QUANTIZATION_GROUP_SIZE"] = dq_group_size
+        dq_group_size = envs.VLLM_OPENVINO_DYNAMIC_QUANTIZATION_GROUP_SIZE
+        # Dense models: 64 gives +12-21% prefill over OpenVINO's 32 for
+        # 0.0002-0.0025 nats (docs/compatibility.md). Hybrid-PA gains
+        # nothing; MoE (router TopK) gains little at a larger cost.
+        if (dq_group_size is None and self.model_type == ATTENTION_ONLY
+                and not any(op.get_type_name() == "TopK" for op in ov_model.get_ops())):
+            dq_group_size = 64
+        if dq_group_size is not None:
+            cpu_hint["DYNAMIC_QUANTIZATION_GROUP_SIZE"] = dq_group_size
 
-            core_type = envs.VLLM_OPENVINO_SCHEDULING_CORE_TYPE
-            if core_type:
-                core_type_enum = getattr(hints.SchedulingCoreType, core_type, None)
-                if core_type_enum is not None:
-                    cpu_hint[hints.scheduling_core_type] = core_type_enum
-                else:
-                    logger.warning(
-                        "[OV-LOADER] Unknown VLLM_OPENVINO_SCHEDULING_CORE_TYPE=%s, "
-                        "expected one of PCORE_ONLY/ECORE_ONLY/ANY_CORE; ignoring",
-                        core_type)
+        core_type = envs.VLLM_OPENVINO_SCHEDULING_CORE_TYPE
+        if core_type:
+            core_type_enum = getattr(hints.SchedulingCoreType, core_type, None)
+            if core_type_enum is not None:
+                cpu_hint[hints.scheduling_core_type] = core_type_enum
+            else:
+                logger.warning(
+                    "[OV-LOADER] Unknown VLLM_OPENVINO_SCHEDULING_CORE_TYPE=%s, "
+                    "expected one of PCORE_ONLY/ECORE_ONLY/ANY_CORE; ignoring",
+                    core_type)
 
-            kv_prec_key = (envs.VLLM_OPENVINO_KV_CACHE_PRECISION or "").lower()
-            if kv_prec_key:
-                paged_attention_kv_precision = {
-                    "u8": ov.Type.u8,
-                    "f16": ov.Type.f16,
-                    "bf16": ov.Type.bf16,
-                }.get(envs.KV_CACHE_PRECISION_MAP.get(kv_prec_key))
-                if paged_attention_kv_precision is None:
-                    logger.warning(
-                        "[OV-LOADER] VLLM_OPENVINO_KV_CACHE_PRECISION=%s is not "
-                        "supported by CPU PagedAttention (supported: u8, f16, "
-                        "bf16); using the model default precision instead.",
-                        kv_prec_key)
+        kv_prec_key = (envs.VLLM_OPENVINO_KV_CACHE_PRECISION or "").lower()
+        if kv_prec_key:
+            paged_attention_kv_precision = {
+                "u8": ov.Type.u8,
+                "f16": ov.Type.f16,
+                "bf16": ov.Type.bf16,
+            }.get(envs.KV_CACHE_PRECISION_MAP.get(kv_prec_key))
+            if paged_attention_kv_precision is None:
+                logger.warning(
+                    "[OV-LOADER] VLLM_OPENVINO_KV_CACHE_PRECISION=%s is not "
+                    "supported by CPU PagedAttention (supported: u8, f16, "
+                    "bf16); using the model default precision instead.",
+                    kv_prec_key)
 
-            perf_hint = {**perf_hint, **cpu_hint}
+        perf_hint = {**perf_hint, **cpu_hint}
 
         main_hint: dict[str, Any] = dict(perf_hint)
         if paged_attention_kv_precision is not None:

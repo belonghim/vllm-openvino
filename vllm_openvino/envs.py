@@ -4,7 +4,6 @@ import os
 from typing import TYPE_CHECKING, Any, Callable
 
 if TYPE_CHECKING:
-    VLLM_OPENVINO_DEVICE: str = "CPU"
     VLLM_OPENVINO_KVCACHE_SPACE: float = 0
     VLLM_OPENVINO_KV_CACHE_PRECISION: str | None = None
     VLLM_OPENVINO_PERFORMANCE_MODE: str = "THROUGHPUT"
@@ -71,10 +70,6 @@ def _env_int(name: str, default: str) -> int:
 
 
 environment_variables: dict[str, Callable[[], Any]] = {
-    # OpenVINO device; only CPU is supported
-    "VLLM_OPENVINO_DEVICE":
-    lambda: os.getenv("VLLM_OPENVINO_DEVICE", "CPU").upper(),
-
     # OpenVINO key-value cache space
     # in GiB (fractions allowed), default is 0 (auto: sized from the memory limit)
     "VLLM_OPENVINO_KVCACHE_SPACE":
