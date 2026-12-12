@@ -238,7 +238,7 @@ same `la.*` slots, as in GenAI's `LinearAttentionCacheManager`.
 Nemotron-H (NVIDIA-Nemotron-3-Nano-4B: 21 Mamba2, 4 attention layers, no
 RoPE) was checked on a bf16 IR: greedy output matched the stateful IR token
 for token on 7 prompts of 5-868 tokens, sequentially, as 7 concurrent
-requests and on a prefix-cache hit. Export it with optimum-intel >= 0ee909b
+requests and on a prefix-cache hit. Export it with optimum-intel >= 2.4.0
 (#2085), which caps Transformers below 5.16, and without
 `--trust-remote-code`: the checkpoint's remote code imports the CUDA-only
 `mamba-ssm`, while Transformers' built-in `nemotron_h` exports. The stateful
@@ -267,6 +267,12 @@ and `ngram_history [tokens, 2]`, which gave the same embeddings as GenAI's
 whole-prompt call at any chunk split. vLLM resolves the IR's
 `Qwen4MoeForConditionalGeneration` to its Transformers fallback, whose
 processor serves images; positions use the Qwen3.5 M-RoPE path.
+vLLM main after 0.35.0 ([#71659](https://github.com/vllm-project/vllm/pull/71659))
+defaults this architecture to `tokenizer_mode=qwen4`, which needs the
+checkpoint's native `tokenization_qwen4.py`; the IR ships the Jinja
+`tokenizer-compat` tokenizer, so every chat request returns 400 ("requires
+native chat encoding"). With `--tokenizer-mode=hf` the text smoke test on main
+`cf60410fc` kept both hashes; image requests there were not checked.
 
 Measured on the int4 IR (8 CPUs, 64 GiB, OpenVINO `2027.0.0.dev20261208`):
 - Greedy output matched GenAI's continuous-batching `VLMPipeline` for 64

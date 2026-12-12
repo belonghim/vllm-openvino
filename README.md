@@ -134,7 +134,7 @@ The serving path is chosen from the IR. Both need `ScaledDotProductAttention` (o
 - Qwen4-35B-A3B text and image (Hybrid-PA with sparse attention and n-gram embeddings): needs the image's 2027.0 nightly and runs in 32 GiB (22 GiB anon; the 20.8 GB n-gram table stays memory-mapped and only a few rows are read per step). Matched GenAI's answers on 30 long-context retrieval prompts. MTP k=1: single stream 12.4 -> 14.8 tok/s, 4 concurrent 20.6 -> 23.7
 - LFM3 (Hybrid-PA): needs OpenVINO 2026.5 or newer (the image pins a 2027.0 nightly). It ships `repetition_penalty: 1.1`, which disables n-gram drafts; send `"repetition_penalty": 1.0` to use them
 - MiniCPM5 (PagedAttention; Llama architecture, no model-specific code): serve with `--reasoning-parser qwen3 --tool-call-parser minicpm5 --enable-auto-tool-choice --default-chat-template-kwargs '{"enable_thinking": true}'`. Without an `enable_thinking` default the model may skip `<think>`, and the `qwen3` parser then returns the whole answer, tool calls included, as reasoning
-- Nemotron-H (Hybrid-PA, Mamba2): export with optimum-intel >= 0ee909b and without `--trust-remote-code`
+- Nemotron-H (Hybrid-PA, Mamba2): export with optimum-intel >= 2.4.0 and without `--trust-remote-code`
 - `VLLM_USE_RUST_FRONTEND=1`, with the differences below
 
 ## Limitations
