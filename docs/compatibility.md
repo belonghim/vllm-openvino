@@ -272,7 +272,8 @@ defaults this architecture to `tokenizer_mode=qwen4`, which needs the
 checkpoint's native `tokenization_qwen4.py`; the IR ships the Jinja
 `tokenizer-compat` tokenizer, so every chat request returns 400 ("requires
 native chat encoding"). With `--tokenizer-mode=hf` the text smoke test on main
-`cf60410fc` kept both hashes; image requests there were not checked.
+`cf60410fc` kept both hashes, and a greedy image request gave the same prompt
+token count and text as on 0.35.0 (so did Qwen3.5 and Gemma-4).
 
 Measured on the int4 IR (8 CPUs, 64 GiB, OpenVINO `2027.0.0.dev20261208`):
 - Greedy output matched GenAI's continuous-batching `VLMPipeline` for 64
