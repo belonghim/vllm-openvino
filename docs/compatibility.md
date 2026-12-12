@@ -905,6 +905,29 @@ decode. Where the time goes, so tuning effort is not spent in the wrong place:
   the 130 skips are bf16/Brgemm FC cases this host cannot run), and the
   uneven-routing MoE cases run GEMVs and GEMMs in the same call. Seeded `n > 1` requests are not a
   reproducible check on MoE models (Known Limitations).
+  What is left of the 8-concurrent expert time is per-row arithmetic, not
+  bandwidth, and little of it is avoidable. 8 concurrent essay prompts
+  (62 steps x 40 layers) picked 38.8 distinct experts per layer for 64
+  picks (56.8 if routing were uniform), so reading each once would be
+  2.34 GB a step against 3.87 GB row by row. Timed inside the executor
+  (patched `4f69002a305`, 64 GiB), per-row GEMVs take about 90% of
+  `GatherMatmul`. Running every GEMV a second time on the same thread,
+  with its weights in cache, added 60-62% to that phase (30.1-30.4 ->
+  48.2-49.2 s over the run, same output), so a GEMV is mostly `u4`
+  decompression and arithmetic, and only the 39% of rows that repeat an
+  expert another row already uses could save part of it: at most about 10% of 8-concurrent
+  throughput on these prompts, about 3% with uniform routing. oneDNN's GEMM
+  does not get there: sending experts with 2 or more rows to it took c8
+  from 37 to 35 tok/s, all of them to 25-26, and all-GEMV left it at 37.5.
+  A kernel that decompresses an expert once for its 2-8 rows would belong
+  in oneDNN, a submodule outside the `PATCHES` rule. Which of the two paths
+  an expert takes follows its row count, so batch composition changes MoE
+  output (GEMM only gave the same c8 text on every run).
+  On `2027.0.0.dev20261210` `PERF_COUNT` puts single-stream expert time
+  anywhere from 28 to 53 ms per step between runs, against a stable
+  18.6-18.8 on `dev20261208`, while client-timed decode is the same on both
+  (128 tokens in 10.8-11.3 s); check per-node numbers on it against client
+  timing.
   Prefill has one more kernel off its ceiling: `PagedSparseAttention`
   (110 ms per layer for a 2048-token chunk, 8% of the prefill) splits its
   (token, head pack) items over the threads in token order. A causal token
