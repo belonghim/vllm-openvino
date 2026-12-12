@@ -1393,3 +1393,12 @@ integration is released or supports the current vLLM.
   gets no error and no scores.
   [#67623](https://github.com/vllm-project/vllm/pull/67623) (open) runs the
   check in the engine core; with it both frontends return 400.
+  `VLLM_USE_RUST_FRONTEND=auto` (vLLM main after 0.35.0;
+  [#72769](https://github.com/vllm-project/vllm/pull/72769), open, makes it
+  the default) does not look at platform plugins. On main `cf60410fc` the
+  image stays on the Python frontend only because the OpenVINO nightly wheel
+  registers its own `vllm.general_plugins` entry (`openvino_vllm_cpu`, from
+  openvinotoolkit/openvino#36346), which `auto` treats as out of scope. With
+  that entry filtered out (`VLLM_PLUGINS=openvino`) a text model starts on
+  the Rust frontend and `prompt_logprobs` returns 200; the 2026.5.1 release
+  wheel has no such entry. Set `VLLM_USE_RUST_FRONTEND=0` to keep the 400.

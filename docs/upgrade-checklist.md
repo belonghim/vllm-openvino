@@ -193,6 +193,10 @@ podman push $R:<vllm>-ov<date>-patched && podman push $R:patched
    Rust frontend has its own tokenizer, chat templates and multimodal specs
    and does not call `Platform.validate_request`; vLLM plans to make it the
    default, so record what changed in `compatibility.md` (Known Limitations).
+   Once `auto` is the default, also start a text model with the variable
+   unset and read the `Frontend selection:` log line: `auto` ignores platform
+   plugins, and the image lands on Python only through the OpenVINO wheel's
+   own general plugin.
 8. Qwen4-35B-A3B does not fit the default run's 16 GiB. Before an image
    push, after an OpenVINO or vLLM bump or a CPU-plugin patch, and after a
    change to the sparse-attention, n-gram or MTP code, run it on its own (about 10 minutes; the baseline has its entry,
