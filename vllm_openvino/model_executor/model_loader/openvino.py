@@ -459,8 +459,12 @@ class OpenVINOCausalLM(nn.Module):
         dq_group_size = envs.VLLM_OPENVINO_DYNAMIC_QUANTIZATION_GROUP_SIZE
         # Dense models: 64 gives +12-21% prefill over OpenVINO's 32 for
         # 0.0002-0.0025 nats (docs/compatibility.md). Hybrid-PA gains
-        # nothing; MoE (router TopK) gains little at a larger cost.
+        # nothing; MoE (router TopK) gains little at a larger cost. A group
+        # the IR's runtime_options name (optimum-intel sets one per model) is
+        # applied by compile_model unless the config overrides it.
         if (dq_group_size is None and self.model_type == ATTENTION_ONLY
+                and not ov_model.has_rt_info(
+                    ["runtime_options", "DYNAMIC_QUANTIZATION_GROUP_SIZE"])
                 and not any(op.get_type_name() == "TopK" for op in ov_model.get_ops())):
             dq_group_size = 64
         if dq_group_size is not None:

@@ -1029,8 +1029,9 @@ decode. Where the time goes, so tuning effort is not spent in the wrong place:
   op's XAttention sparse prefill is not used: the CPU kernel applies it only
   to single-sequence steps and it approximates attention.
 - **Dynamic activation quantization** is the one prefill lever found.
-  `VLLM_OPENVINO_DYNAMIC_QUANTIZATION_GROUP_SIZE` (unset = OpenVINO's 32),
-  and it helps dense models only. 192 teacher-forced positions per model
+  `VLLM_OPENVINO_DYNAMIC_QUANTIZATION_GROUP_SIZE` (unset = the IR's
+  `runtime_options` group if it names one, else OpenVINO's 32; the plugin
+  then sets 64 on dense models), and it helps dense models only. 192 teacher-forced positions per model
   (48 cuts of up to 3.6k tokens in English prose, Python and Korean), top-20
   KL against `0` (unquantized activations); 95% paired-bootstrap interval of
   the excess over 32. Runs are deterministic (a repeated run gave KL 0).
