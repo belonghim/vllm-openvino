@@ -1071,6 +1071,11 @@ decode. Where the time goes, so tuning effort is not spent in the wrong place:
   changes wording, not accuracy. Decode is unchanged.
   The plugin sets 64 when the variable is unset on PA models without a
   router `TopK` (dense), and leaves OpenVINO's 32 on Hybrid-PA and MoE.
+  A group in the IR's `runtime_options` wins over both. Keep it within the
+  weight compression group: gemma-4-12B-it (int4, weight group 64, 3.2k-token
+  prefill, 8 CPUs) ran 96 / 115 / 76 tok/s at 32 / 64 / 128, whether 128
+  came from the variable or from an IR hint. optimum-intel's hints match the
+  weight group (gemma-4-26B-A4B 64, gemma-4-31B 128).
   Teacher-forced through the serving path (48 cuts of up to 3.6k tokens of
   this repository's README, runner source and Korean AGENTS.md; top-20 KL
   against `0`, both sides renormalized over their top-20, token ids as keys;
