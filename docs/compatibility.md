@@ -100,7 +100,13 @@ Tracked upstream:
   completions `logprobs` matched 0.34.0 exactly on both frontends, and the
   smoke test's logprobs hash is unchanged on every path. Main `d81a40fe7`
   (0.35.0rc1.dev529, after the 0.35.0 tag; includes #72081 and #71717) passed
-  on both frontends with every output and logprobs hash unchanged.
+  on both frontends with every output and logprobs hash unchanged. Main
+  `2ad1e9531` (0.35.0rc1.dev962; includes #70994's
+  `SchedulerOutput.mamba_prefill_checkpoints`, which Hybrid-PA does not read
+  because it exposes no Mamba spec, #72685, #72933 and #72219) passed on both
+  frontends with every output and logprobs hash unchanged, Qwen4 included
+  (`--tokenizer-mode=hf`), and refuses `draft_temperature_scale` for MTP at
+  startup.
 - [#71224](https://github.com/vllm-project/vllm/pull/71224) (open) hands out
   equal slabs instead of equal blocks: `KVCacheConfig.num_blocks` counts
   slabs, and a group holds `blocks_per_slab` blocks per slab. The plugin's
