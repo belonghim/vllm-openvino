@@ -106,7 +106,12 @@ Tracked upstream:
   because it exposes no Mamba spec, #72685, #72933 and #72219) passed on both
   frontends with every output and logprobs hash unchanged, Qwen4 included
   (`--tokenizer-mode=hf`), and refuses `draft_temperature_scale` for MTP at
-  startup.
+  startup. `v0.36.0rc0` (`86057816a`; includes #71176, which drops
+  `KVCacheGroup.distinct_specs` and `generate_scheduler_kv_cache_config` and
+  makes `KVCacheConfig.needs_kv_cache_zeroing` a plain field, and #69406's
+  `Platform.get_accelerator_view_from_cpu_tensor`, none of which the plugin
+  uses) passed on both frontends with every output and logprobs hash
+  unchanged, Qwen4 included (`--tokenizer-mode=hf`).
 - [#71224](https://github.com/vllm-project/vllm/pull/71224) (open) hands out
   equal slabs instead of equal blocks: `KVCacheConfig.num_blocks` counts
   slabs, and a group holds `blocks_per_slab` blocks per slab. The plugin's

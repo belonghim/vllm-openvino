@@ -13,7 +13,7 @@ up; wheels appear about an hour after the merge) and run
 
 ```bash
 podman build -f Containerfile -t vllm-openvino:next \
-  --build-arg VLLM_SPEC="https://wheels.vllm.ai/<commit>/vllm-<version>-cp38-abi3-manylinux_2_28_x86_64.whl" .
+  --build-arg VLLM_SPEC="https://wheels.vllm.ai/<commit>/vllm-<version>-cp311-abi3-manylinux_2_28_x86_64.whl" .
 IMAGE=vllm-openvino:next ./scripts/smoke-test.sh
 ```
 
