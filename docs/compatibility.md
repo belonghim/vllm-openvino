@@ -111,7 +111,11 @@ Tracked upstream:
   makes `KVCacheConfig.needs_kv_cache_zeroing` a plain field, and #69406's
   `Platform.get_accelerator_view_from_cpu_tensor`, none of which the plugin
   uses) passed on both frontends with every output and logprobs hash
-  unchanged, Qwen4 included (`--tokenizer-mode=hf`).
+  unchanged, Qwen4 included (`--tokenizer-mode=hf`). Main `badb265cf`
+  (0.36.0rc1.dev132; includes #72769, which makes `VLLM_USE_RUST_FRONTEND`
+  default to `auto`) passed with the variable unset and with it set to `1`,
+  every output and logprobs hash unchanged, Qwen4 included; Qwen3.5 and
+  Gemma-4 image requests worked under the Rust frontend.
 - [#71224](https://github.com/vllm-project/vllm/pull/71224) (open) hands out
   equal slabs instead of equal blocks: `KVCacheConfig.num_blocks` counts
   slabs, and a group holds `blocks_per_slab` blocks per slab. The plugin's
@@ -1428,12 +1432,13 @@ integration is released or supports the current vLLM.
   gets no error and no scores.
   [#67623](https://github.com/vllm-project/vllm/pull/67623) (open) runs the
   check in the engine core; with it both frontends return 400.
-  `VLLM_USE_RUST_FRONTEND=auto` (vLLM main after 0.35.0;
-  [#72769](https://github.com/vllm-project/vllm/pull/72769), open, makes it
-  the default) does not look at platform plugins. On main `cf60410fc` the
-  image stays on the Python frontend only because the OpenVINO nightly wheel
-  registers its own `vllm.general_plugins` entry (`openvino_vllm_cpu`, from
-  openvinotoolkit/openvino#36346), which `auto` treats as out of scope. With
+  `VLLM_USE_RUST_FRONTEND=auto` is the default on vLLM main since
+  [#72769](https://github.com/vllm-project/vllm/pull/72769) (after
+  0.36.0rc0) and does not look at platform plugins. On main `badb265cf` with
+  the variable unset the image stays on the Python frontend
+  (`Frontend selection: frontend=python mode=auto reason=general-plugin:
+  openvino_vllm_cpu`) only because the OpenVINO nightly wheel registers its
+  own `vllm.general_plugins` entry (from openvinotoolkit/openvino#36346). With
   that entry filtered out (`VLLM_PLUGINS=openvino`) a text model starts on
   the Rust frontend and `prompt_logprobs` returns 200; the 2026.5.1 release
   wheel has no such entry. Set `VLLM_USE_RUST_FRONTEND=0` to keep the 400.
