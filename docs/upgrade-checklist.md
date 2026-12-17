@@ -191,12 +191,13 @@ podman push $R:<vllm>-ov<date>-patched && podman push $R:patched
 7. Repeat it with `SMOKE_ENV=VLLM_USE_RUST_FRONTEND=1`, and send an image
    request (Qwen3.5, Gemma-4) and a `prompt_logprobs` request under it. The
    Rust frontend has its own tokenizer, chat templates and multimodal specs
-   and does not call `Platform.validate_request`; vLLM plans to make it the
-   default, so record what changed in `compatibility.md` (Known Limitations).
-   Once `auto` is the default, also start a text model with the variable
-   unset and read the `Frontend selection:` log line: `auto` ignores platform
-   plugins, and the image lands on Python only through the OpenVINO wheel's
-   own general plugin.
+   and does not call `Platform.validate_request`, so record what changed in
+   `compatibility.md` (Known Limitations). From vLLM main `611d47bf6`
+   (#74660) the default `auto` keeps the plugin on Python because it
+   overrides `validate_request`: start a text model with the variable unset
+   and `VLLM_PLUGINS=openvino`, and check that the `Frontend selection:` log
+   line reads `reason=platform-hook: validate_request` and `prompt_logprobs`
+   returns 400.
 8. Qwen4-35B-A3B does not fit the default run's 16 GiB. Before an image
    push, after an OpenVINO or vLLM bump or a CPU-plugin patch, and after a
    change to the sparse-attention, n-gram or MTP code, run it on its own (about 10 minutes; the baseline has its entry,

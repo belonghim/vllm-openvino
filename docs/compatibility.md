@@ -1449,15 +1449,21 @@ integration is released or supports the current vLLM.
   request succeeds with `"prompt_logprobs": [null]`, and
   `echo` with `logprobs` returns `null` for every prompt token: the client
   gets no error and no scores.
-  [#67623](https://github.com/vllm-project/vllm/pull/67623) (open) runs the
-  check in the engine core; with it both frontends return 400.
+  [#67623](https://github.com/vllm-project/vllm/pull/67623) (open) adds
+  `Platform.supports_prompt_logprobs()` to the flag the engine reports to
+  the frontends; with it a forced Rust frontend also returns 400.
   `VLLM_USE_RUST_FRONTEND=auto` is the default on vLLM main since
   [#72769](https://github.com/vllm-project/vllm/pull/72769) (after
-  0.36.0rc0) and does not look at platform plugins. On main `badb265cf` with
-  the variable unset the image stays on the Python frontend
-  (`Frontend selection: frontend=python mode=auto reason=general-plugin:
-  openvino_vllm_cpu`) only because the OpenVINO nightly wheel registers its
-  own `vllm.general_plugins` entry (from openvinotoolkit/openvino#36346). With
-  that entry filtered out (`VLLM_PLUGINS=openvino`) a text model starts on
-  the Rust frontend and `prompt_logprobs` returns 200; the 2026.5.1 release
-  wheel has no such entry. Set `VLLM_USE_RUST_FRONTEND=0` to keep the 400.
+  0.36.0rc0), and since
+  [#74660](https://github.com/vllm-project/vllm/pull/74660) (`611d47bf6`)
+  it picks Python when the platform overrides a hook only Python calls
+  (`validate_request`, `get_max_output_tokens`). On main `d38892d99` the
+  plugin starts on Python with `Frontend selection: frontend=python
+  mode=auto reason=platform-hook: validate_request` and returns 400 for
+  `prompt_logprobs` and `echo` with `logprobs`, also with the OpenVINO
+  wheel's own general plugin filtered out (`VLLM_PLUGINS=openvino`). Before
+  #74660 (`badb265cf`) only that general plugin, `openvino_vllm_cpu` from
+  openvinotoolkit/openvino#36346, kept `auto` on Python; without it a text
+  model started on Rust and `prompt_logprobs` returned 200 (the 2026.5.1
+  release wheel has no such entry). `VLLM_USE_RUST_FRONTEND=1` still forces
+  Rust and the 200.
