@@ -3,10 +3,14 @@
 ## Requirements
 
 - vLLM `0.35.0`
-- OpenVINO `>= 2026.4.1`; the image pins nightly `2027.0.0.dev20261210`
-  (`4f69002a305`, see OpenVINO Upgrades in `upgrade-checklist.md`). It kept
-  every smoke-test hash of `2027.0.0.dev20261208`, Qwen4's included, although
-  it brings the native GroupedMatMul (#39241) that LFM2.5 and Qwen4 run on.
+- OpenVINO `>= 2026.4.1`; the image pins nightly `2027.0.0.dev20261216`
+  (`5fc37d6390f`, see OpenVINO Upgrades in `upgrade-checklist.md`). It kept
+  every smoke-test hash of `dev20261210`, Qwen4's included, on the stock
+  wheel, the unpatched control build and the patched CPU plugin (all four
+  PRs apply unchanged); against `dev20261210`, alternated, Qwen4 ran 7.60-7.74
+  against 6.81-6.83 tok/s and Qwen3-1.7B decode and GenAI's were unchanged.
+  `dev20261210` kept every hash of `2027.0.0.dev20261208`, although it
+  brings the native GroupedMatMul (#39241) that LFM2.5 and Qwen4 run on.
   `dev20261208` passed the smoke test
   with every output and logprobs hash unchanged from `2026.5.0`, and
   Qwen3-1.7B single-stream decode was the same (30.1-30.3 against 30.3-30.5
