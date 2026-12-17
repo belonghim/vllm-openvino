@@ -109,6 +109,7 @@ def apply_paged_attention_transformation(model: ov.Model, model_type: str) -> No
             "not match current optimum-intel exports); export the multimodal "
             "model instead.")
     move_conv_swish_before_unsqueeze(model)
+    squeeze_conv_gate_multiplies(model)
     if model_type == HYBRID_MAMBA:
         logger.info(
             "Hybrid model: applied PagedAttention transformation "
@@ -133,6 +134,46 @@ def move_conv_swish_before_unsqueeze(model: ov.Model) -> None:
             continue
         swish = ov.opset8.swish(unsqueeze.input_value(0))
         moved = ov.opset8.unsqueeze(swish, unsqueeze.input_value(1))
+        for target in list(op.output(0).get_target_inputs()):
+            target.replace_source_output(moved.output(0))
+
+
+def squeeze_conv_gate_multiplies(model: ov.Model) -> None:
+    """LFM short-conv gates multiply [tokens, channels, 1] tensors: B * x
+    feeds Transpose -> Reshape -> PagedCausalConv1D, and C * y takes the
+    conv output through an Unsqueeze. Same per-element eltwise calls as above;
+    computing them on [tokens, channels] gives the same values and +5-7%
+    prefill on LFM3-1.7B."""
+    def feeds_conv(op) -> bool:
+        users = list(op.output(0).get_target_inputs())
+        if len(users) != 1 or users[0].get_node().get_type_name() != "Transpose":
+            return False
+        users = list(users[0].get_node().output(0).get_target_inputs())
+        return (len(users) == 1
+                and users[0].get_node().get_type_name() == "Reshape"
+                and any(t.get_node().get_type_name() == "PagedCausalConv1D"
+                        for t in users[0].get_node().output(0).get_target_inputs()))
+
+    def from_conv(value) -> bool:
+        node = value.get_node()
+        return (node.get_type_name() == "Unsqueeze"
+                and node.input_value(0).get_node().get_type_name() == "PagedCausalConv1D")
+
+    axis = ov.opset8.constant(np.array([2], dtype=np.int64))
+    for op in model.get_ops():
+        if op.get_type_name() != "Multiply":
+            continue
+        shape = op.get_output_partial_shape(0)
+        if (shape.rank.is_dynamic or shape.rank.get_length() != 3
+                or shape[2] != ov.Dimension(1)
+                or any(op.get_input_partial_shape(i) != shape for i in range(2))):
+            continue
+        a, b = op.input_value(0), op.input_value(1)
+        if not (feeds_conv(op) or from_conv(a) or from_conv(b)):
+            continue
+        product = ov.opset8.multiply(ov.opset8.squeeze(a, axis),
+                                     ov.opset8.squeeze(b, axis))
+        moved = ov.opset8.unsqueeze(product, axis)
         for target in list(op.output(0).get_target_inputs()):
             target.replace_source_output(moved.output(0))
 

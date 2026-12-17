@@ -1022,6 +1022,23 @@ decode. Where the time goes, so tuning effort is not spent in the wrong place:
   7.97-8.05 -> 7.32-7.44 s on Qwen3.5-2B (16.7-16.8 and 20.8-22.0 s on stock
   2026.5.0 before the `Swish` move). What remains of the 0.8B prefill
   (1232 ms) is compressed matmuls 698 and the GDN kernel 316.
+
+  LFM short-conv blocks (LFM2.5, LFM3) hit the same executor through their
+  gates: the in-projection is transposed to `[tokens, 3 x channels, 1]` and
+  split, and `B * x` (before the conv) and `C * y` (after it) multiply
+  `[tokens, channels, 1]` tensors, 26 ops on LFM3-1.7B and 36 on
+  LFM2.5-8B-A1B. The loader squeezes them to `[tokens, channels]`. Output and
+  logprobs hashes are unchanged; alternated runs on the 2027.0 nightly
+  (1616-token prefill, 8 CPUs): LFM3-1.7B 645-664 -> 690-702 tok/s,
+  LFM2.5-8B-A1B 486-506 -> 519-520, decode and 8-concurrent unchanged. On
+  LFM3-1.7B the int4 matmuls are then 87% of a prefill and the rest is the
+  conv 4%, PagedAttention 3%, the SwiGLU `Multiply` 2% and the gate split 1%;
+  the matmuls are 88-92% of decode and 8-concurrent steps. GenAI is at parity
+  without the move (prefill 657, decode 25.9, c8 189 against the plugin's 688,
+  26.2, 185 before it). Dynamic quantization group 64 would add 13-25% to
+  this prefill, but it costs 2.5% of single-stream decode (26.5 -> 25.9 tok/s;
+  group `0` 25.7), as it costs dense models about 1% (Qwen3-1.7B 24.5 ->
+  24.2), so Hybrid-PA keeps 32.
 - **KV precision: the `u8` default is the fastest.** Qwen3-1.7B decode at
   1.2k / 4.5k / 8.7k / 17.5k context: `u8` 36 / 43 / 51 / 70 ms, `bf16`
   37 / 48 / 61 / 88 ms; prefill is the same. On 80 teacher-forced positions
@@ -1083,7 +1100,9 @@ decode. Where the time goes, so tuning effort is not spent in the wrong place:
   the first 300 GSM8K test questions (greedy chat, 768 tokens)
   gemma-4-26B-A4B solved 289 with `0` and 288 with 32: only 86 answers were
   identical, 2 were solved only with `0` and 1 only with 32. The shift
-  changes wording, not accuracy. Decode is unchanged.
+  changes wording, not accuracy. Single-stream decode is fastest at 32:
+  64 costs Qwen3-1.7B about 1% (24.5 -> 24.2 tok/s, three alternated
+  rounds), which the dense default accepts for the prefill.
   The plugin sets 64 when the variable is unset on PA models without a
   router `TopK` (dense), and leaves OpenVINO's 32 on Hybrid-PA and MoE.
   A group in the IR's `runtime_options` wins over both. Keep it within the
