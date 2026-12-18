@@ -113,6 +113,14 @@ before the pinned one is dropped or the image can no longer be rebuilt.
 `pyproject.toml`'s floor stays at the oldest release the plugin code works
 with; raise it only when the code needs a newer OpenVINO.
 
+Once a pinned nightly contains openvinotoolkit/oneDNN#354 (OpenVINO's
+`thirdparty/onednn` submodule bumped past it), dynamic quantization group 64
+no longer costs single-stream decode. Then extend the loader's group-64
+default from dense models to Hybrid-PA models without a router `TopK`
+(LFM3-1.7B: +13-25% prefill, KL excess over 32 +0.0016 nats; Qwen3.5 gains
+1-4%), and update the baseline after reading the changed outputs. Until then
+the stock image would pay 2.5% of LFM3 decode for it.
+
 ## Patched CPU Plugin
 
 Decode and prefill time is inside OpenVINO's `infer`, so being faster than
