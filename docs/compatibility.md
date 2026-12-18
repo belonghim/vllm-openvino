@@ -762,6 +762,23 @@ step on the MoE model against ~1.05x on the dense one, so concurrency erases
 the gain sooner there. Use k=1 for mixed load; k=2 helps a single stream and
 loses at 8 concurrent requests.
 
+On the patched CPU plugin (#40818 and #40823 make the multi-token verify
+steps cheaper) the gain lasts to 8 concurrent requests and k=2 pays up to 4.
+Qwen3.5-2B-int4, 2027.0.0.dev20261216, 8 English/code chat prompts, greedy,
+256 tokens, two alternated rounds on a loaded host (tok/s for 1 / 4 / 8
+concurrent; acceptance 0.67 at k=1, 0.66/0.40 at k=2, 0.68/0.40/0.24 at k=3):
+
+| | stock | patched |
+|---|---|---|
+| no speculation | 20.3-21.8 / 66.3-68.8 / 101-108 | 22.9-23.4 / 84.4-85.1 / 147-149 |
+| k=1 | 30.2-30.3 / 76.5-79.3 / 101-109 | 33.1-33.4 / 103.0-103.1 / 169-173 |
+| k=2 | 30.4-32.5 / 73.2-76.3 / 92.9-93.9 | 35.1-36.4 / 107.0-107.4 / 160-162 |
+| k=3 | 30.5-31.6 / 65.1-70.7 / 79.5-85.6 | 35.6-36.4 / 100.2-102.5 / 139-149 |
+
+On the stock plugin k=1 stays the choice. On the patched one k=2 is 5-9%
+faster than k=1 for one request and 4% at four, and 5-7% slower at eight;
+k=3 adds nothing over k=2 alone and loses with concurrency.
+
 Qwen4-35B-A3B's MTP head differs in three ways, all following GenAI. It
 reads the 8192-wide hyper-connection streams before the final mixer instead
 of the lm_head input; the main model names that node in its
