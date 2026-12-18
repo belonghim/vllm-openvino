@@ -1051,8 +1051,11 @@ decode. Where the time goes, so tuning effort is not spent in the wrong place:
   it at 32 rows (group 32 compiles to the same code): group 64 128000-row
   FullyConnected 4149-4982 -> 3408-4072 us, group 64 decode faster in 3 of 3
   alternated rounds on LFM3-1.7B and 3 of 4 on Qwen3-1.7B with prefill
-  unchanged, every smoke-test hash unchanged. `scripts/build-cpu-plugin.sh`
-  builds it into the patched image.
+  unchanged, every smoke-test hash unchanged. On the dense defaults (group
+  64), the patched plugin without and with it, three alternated rounds:
+  Qwen3-1.7B (152k vocabulary) 23.20-23.31 -> 23.79-24.31 tok/s and
+  gemma-4-E2B (262k) 18.33-19.39 -> 19.24-20.30, same outputs.
+  `scripts/build-cpu-plugin.sh` builds it into the patched image.
 - **KV precision: the `u8` default is the fastest.** Qwen3-1.7B decode at
   1.2k / 4.5k / 8.7k / 17.5k context: `u8` 36 / 43 / 51 / 70 ms, `bf16`
   37 / 48 / 61 / 88 ms; prefill is the same. On 80 teacher-forced positions
@@ -1302,7 +1305,13 @@ GENAI_IMAGE=quay.io/joopark/vllm-openvino`), tok/s:
 The gain is where the patched kernels run: GatedDeltaNet models prefill
 2.8-4.4x and serve 8 concurrent requests 1.4-1.7x faster than GenAI, and
 single-stream decode moves 6-8% ahead. LFM2.5 (conv only, where #40823
-touches 3-5% of a prefill) and dense models stay at parity. Qwen4-35B-A3B
+touches 3-5% of a prefill) and dense models stay at parity. With
+openvinotoolkit/oneDNN#354 added (two runs on a loaded host, plugin / GenAI):
+Qwen3-1.7B decode 24.0 / 24.3-24.5 and prefill 784-803 / 652-680,
+gemma-4-E2B decode 20.1-20.3 / 19.6-20.4 and prefill 556-559 / 459-471,
+LFM3-1.7B decode 25.9-26.0 / 25.1-26.5; the dense models' decode gap to GenAI
+on the stock nightly (Qwen3-1.7B about 3%, group 64's lm_head cost) closes
+to within noise, and their prefill stays 15-23% ahead. Qwen4-35B-A3B
 (30 GatedDeltaNet layers; 64 GiB, `--max-num-seqs 8 --language-model-only`,
 plugin on the nightly -> patched): prefill 87 -> 214, decode 13.3 -> 14.2,
 c8 32.8 -> 41.8 tok/s. The lead lasts until the PRs reach a nightly that
