@@ -3,6 +3,7 @@ import copy
 import dataclasses
 import math
 import time
+from array import array
 from pathlib import Path
 
 import numpy as np
@@ -815,7 +816,13 @@ class OpenVINOWorkerV1(WorkerBase):
             num_prefill = min(num_prefill, max_prefill_tokens)
         params = SamplingParams(temperature=0.0, max_tokens=2)
         num_warmup_blocks = math.ceil((num_prefill + 1) / runner.block_size)
-        block_ids = (list(range(num_warmup_blocks)), )
+        blocks = list(range(num_warmup_blocks))
+        # vLLM after 0.35.0 (#75084) sends new requests' blocks as int32
+        # arrays in `packed_block_ids`; `block_ids` became a read-only view.
+        if "packed_block_ids" in NewRequestData.__dataclass_fields__:
+            block_kwargs = {"packed_block_ids": (array("i", blocks), )}
+        else:
+            block_kwargs = {"block_ids": (blocks, )}
 
         def step(req_id, num_computed, num_tokens, finished, features):
             new_req = NewRequestData(
@@ -825,9 +832,9 @@ class OpenVINOWorkerV1(WorkerBase):
                 mm_features=features,
                 sampling_params=params,
                 pooling_params=None,
-                block_ids=block_ids,
                 num_computed_tokens=num_computed,
                 lora_request=None,
+                **block_kwargs,
             )
             return SchedulerOutput(
                 scheduled_new_reqs=[new_req],

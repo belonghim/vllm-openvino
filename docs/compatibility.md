@@ -120,6 +120,13 @@ Tracked upstream:
   default to `auto`) passed with the variable unset and with it set to `1`,
   every output and logprobs hash unchanged, Qwen4 included; Qwen3.5 and
   Gemma-4 image requests worked under the Rust frontend.
+- [#75084](https://github.com/vllm-project/vllm/pull/75084) (main after
+  0.36.0rc0) sends new requests' blocks as int32 arrays in
+  `NewRequestData.packed_block_ids`; `block_ids` becomes a read-only list view,
+  so reads are unchanged but the warmup's constructor call failed at startup.
+  The warmup passes whichever field the installed vLLM has. Main `4dbe93475`
+  (0.36.0rc1.dev380) and 0.35.0 then passed the smoke test with the default
+  frontend, every output and logprobs hash unchanged.
 - [#71224](https://github.com/vllm-project/vllm/pull/71224) (open) hands out
   equal slabs instead of equal blocks: `KVCacheConfig.num_blocks` counts
   slabs, and a group holds `blocks_per_slab` blocks per slab. The plugin's
