@@ -62,7 +62,7 @@
 - 단일·연속·동시 요청을 실제 API로 확인한다. 요청은 `localhost`가 아니라 `127.0.0.1`로 보낸다(IPv6로 풀리면 연결이 끊긴다).
 - 성능 비교는 `--cpus=8 --memory=16g`로 CPU 수와 메모리를 고정한다. 호스트 부하가 처리량을 움직이므로, 회귀 판정은 같은 호스트에서 직전 커밋과 번갈아 측정해 비교한다.
 - upstream의 깨지는 변경은 릴리스 전에 잡는다. 관련 PR이 머지되면 `--build-arg VLLM_SPEC=<per-commit 휠>`로 이미지를 빌드해 smoke-test를 돌린다(`docs/upgrade-checklist.md`).
-- CPU 플러그인 패치는 openvinotoolkit/openvino에 열려 있고 `src/plugins/intel_cpu`만 건드리는 PR만, head 커밋을 고정해 넣는다. 사설 패치는 넣지 않는다 — nightly에 들어가면 사라질 패치만 유지 비용이 0으로 수렴한다. 패치 없는 패치 빌드의 smoke-test 해시가 그대로여야 채택하고(대조 빌드는 `OPENVINO_SPEC`마다 한 번 확인한다), `.so`는 wheel의 `libopenvino.so`와 같은 커밋에 묶이므로 `OPENVINO_SPEC`을 올리면 다시 빌드한다(`docs/upgrade-checklist.md`의 Patched CPU Plugin).
+- CPU 플러그인 패치는 openvinotoolkit/openvino에 열려 있고 `src/plugins/intel_cpu`만 건드리는 PR과, 그 submodule인 openvinotoolkit/oneDNN에 열린 PR만 head 커밋을 고정해 넣는다(`PATCHES`, `ONEDNN_PATCHES`). 사설 패치는 넣지 않는다 — nightly에 들어가면 사라질 패치만 유지 비용이 0으로 수렴한다. 패치 없는 패치 빌드의 smoke-test 해시가 그대로여야 채택하고(대조 빌드는 `OPENVINO_SPEC`마다 한 번 확인한다), `.so`는 wheel의 `libopenvino.so`와 같은 커밋에 묶이므로 `OPENVINO_SPEC`을 올리면 다시 빌드한다(`docs/upgrade-checklist.md`의 Patched CPU Plugin).
 - 상세 절차는 `docs/podman-testing.md`를 따른다.
 
 ```bash

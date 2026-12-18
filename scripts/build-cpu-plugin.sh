@@ -7,8 +7,10 @@
 #
 # Only PRs that touch nothing but src/plugins/intel_cpu qualify: the plugin is
 # the one library replaced, and it must come from the exact commit of the
-# wheel's libopenvino.so, so rebuild after every OPENVINO_SPEC bump. Each PR is
-# pinned to a head commit; drop it from PATCHES once a nightly contains it.
+# wheel's libopenvino.so, so rebuild after every OPENVINO_SPEC bump. That
+# includes PRs to openvinotoolkit/oneDNN, the plugin's oneDNN submodule
+# (ONEDNN_PATCHES). Each PR is pinned to a head commit; drop it once a nightly
+# contains it.
 # See docs/upgrade-checklist.md (Patched CPU Plugin).
 set -euo pipefail
 
@@ -17,6 +19,11 @@ PATCHES=(
   "40823 368491b31e854f62ac522db53891c3f1c3f94911"  # PagedCausalConv1D: taps from input rows
   "40984 4dd8cec6a124d7e5914042c58e3e70c983e8d2c3"  # PagedSparseAttention: items interleaved over threads
   "40985 e58b23978b89f597f09360dfbcece966ff347abb"  # GatherMatmul: per-row GEMVs in parallel
+)
+# PRs to openvinotoolkit/oneDNN, against the branch the plugin's submodule follows.
+ONEDNN_BRANCH=v3.13_for_ie_master
+ONEDNN_PATCHES=(
+  "354 4464a217df800635683a81a1344e56f3d361f90c"  # dynamic quantization: weights prefetch distance
 )
 
 IMAGE="${IMAGE:-quay.io/joopark/vllm-openvino}"
@@ -41,7 +48,9 @@ if [[ ! -d "$src" ]]; then
   git -C "$src" submodule update --init --recursive --depth 1 --jobs 8
 fi
 
+onednn="$src/src/plugins/intel_cpu/thirdparty/onednn"
 git -C "$src" checkout -q -- src/plugins/intel_cpu
+git -C "$onednn" checkout -q -- .
 if [[ $variant == patched ]]; then
   git -C "$OV_SRC" fetch -q origin master
   for patch in "${PATCHES[@]}"; do
@@ -53,6 +62,15 @@ if [[ $variant == patched ]]; then
     # Sources only: the PRs' test changes reach outside the plugin target.
     git -C "$src" diff "$base" "$head" -- src/plugins/intel_cpu/src | git -C "$src" apply
     echo "  applied #$pr $head"
+  done
+  for patch in "${ONEDNN_PATCHES[@]}"; do
+    read -r pr head <<<"$patch"
+    # The submodule is a depth-1 clone: fetch enough history for the merge base.
+    git -C "$onednn" fetch -q --depth 300 origin \
+      "+refs/heads/$ONEDNN_BRANCH:refs/remotes/origin/$ONEDNN_BRANCH" "refs/pull/$pr/head"
+    base=$(git -C "$onednn" merge-base "$head" "origin/$ONEDNN_BRANCH")
+    git -C "$onednn" diff "$base" "$head" -- src | git -C "$onednn" apply
+    echo "  applied oneDNN#$pr $head"
   done
 fi
 
@@ -76,12 +94,13 @@ podman run --rm -v "$src:/src:Z" "$BUILDER" bash -ec '
 
 mkdir -p "$out"
 cp "$src/bin/intel64/Release/libopenvino_intel_cpu_plugin.so" "$out/"
-git -C "$src" diff --stat -- src/plugins/intel_cpu >"$out/patches.txt"
+{ git -C "$src" diff --stat -- src/plugins/intel_cpu; git -C "$onednn" diff --stat; } >"$out/patches.txt"
 
 [[ $variant == base ]] && TAG="$TAG-base"
 libs=$(podman run --rm --entrypoint python3 "$IMAGE" -c \
   "import openvino, os; print(os.path.dirname(openvino.__file__) + '/libs/')")
-[[ $variant == patched ]] && applied="${PATCHES[*]}" || applied=""
+applied=""
+[[ $variant == patched ]] && applied="${PATCHES[*]} ${ONEDNN_PATCHES[*]/#/oneDNN#}"
 podman build -q -t "$TAG" -f - "$out" >/dev/null <<EOF
 FROM $IMAGE
 COPY libopenvino_intel_cpu_plugin.so $libs

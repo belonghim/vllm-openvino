@@ -1042,7 +1042,17 @@ decode. Where the time goes, so tuning effort is not spent in the wrong place:
   26.2, 185 before it). Dynamic quantization group 64 would add 13-25% to
   this prefill, but it costs 2.5% of single-stream decode (26.5 -> 25.9 tok/s;
   group `0` 25.7), as it costs dense models about 1% (Qwen3-1.7B 24.5 ->
-  24.2), so Hybrid-PA keeps 32.
+  24.2), so Hybrid-PA keeps 32. The cost is the lm_head: oneDNN's dynamic
+  quantization kernel prefetches the weights one `rd_block` ahead, and
+  `rd_block` is the group, so 64 doubles the distance. A one-row u4
+  FullyConnected of 128000 x 2048 took 3.7 ms at 32 and 4.5 ms at 64 (8 CPUs);
+  every size up to 65536 x 2048 was within 1%, and with the distance held at
+  32 rows the two groups matched. openvinotoolkit/oneDNN#354 (open, ours) caps
+  it at 32 rows (group 32 compiles to the same code): group 64 128000-row
+  FullyConnected 4149-4982 -> 3408-4072 us, group 64 decode faster in 3 of 3
+  alternated rounds on LFM3-1.7B and 3 of 4 on Qwen3-1.7B with prefill
+  unchanged, every smoke-test hash unchanged. `scripts/build-cpu-plugin.sh`
+  builds it into the patched image.
 - **KV precision: the `u8` default is the fastest.** Qwen3-1.7B decode at
   1.2k / 4.5k / 8.7k / 17.5k context: `u8` 36 / 43 / 51 / 70 ms, `bf16`
   37 / 48 / 61 / 88 ms; prefill is the same. On 80 teacher-forced positions
@@ -1106,7 +1116,9 @@ decode. Where the time goes, so tuning effort is not spent in the wrong place:
   identical, 2 were solved only with `0` and 1 only with 32. The shift
   changes wording, not accuracy. Single-stream decode is fastest at 32:
   64 costs Qwen3-1.7B about 1% (24.5 -> 24.2 tok/s, three alternated
-  rounds), which the dense default accepts for the prefill.
+  rounds), which the dense default accepts for the prefill; the cost is a
+  oneDNN prefetch distance on the lm_head that openvinotoolkit/oneDNN#354
+  fixes (Performance Profile, LFM short-conv).
   The plugin sets 64 when the variable is unset on PA models without a
   router `TopK` (dense), and leaves OpenVINO's 32 on Hybrid-PA and MoE.
   A group in the IR's `runtime_options` wins over both. Keep it within the

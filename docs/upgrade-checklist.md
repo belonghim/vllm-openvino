@@ -118,7 +118,8 @@ with; raise it only when the code needs a newer OpenVINO.
 Decode and prefill time is inside OpenVINO's `infer`, so being faster than
 GenAI on the same OpenVINO takes CPU-plugin fixes that no nightly has yet.
 `scripts/build-cpu-plugin.sh` builds `libopenvino_intel_cpu_plugin.so` at the
-image's exact OpenVINO commit with the PRs listed in its `PATCHES` and layers
+image's exact OpenVINO commit with the PRs listed in its `PATCHES` and
+`ONEDNN_PATCHES` and layers
 that one file on the image (`localhost/vllm-openvino:cpu-patched`); `--base`
 builds the same commit unpatched (`...:cpu-patched-base`). The first build
 takes about 8 minutes on 24 threads, a changed patch about one.
@@ -126,15 +127,18 @@ takes about 8 minutes on 24 threads, a changed patch about one.
 Rules:
 
 - Only PRs open in openvinotoolkit/openvino that touch nothing but
-  `src/plugins/intel_cpu`, each pinned to a head commit. No private patches:
-  every one must be on its way into a nightly, and leaves `PATCHES` once the
-  pinned nightly contains it.
+  `src/plugins/intel_cpu`, and PRs open in openvinotoolkit/oneDNN (the
+  plugin's `thirdparty/onednn` submodule) against `ONEDNN_BRANCH`, each pinned
+  to a head commit; only the PRs' `src` changes are applied. No private
+  patches: every one must be on its way into a nightly, and leaves its list
+  once the pinned nightly contains it (a oneDNN PR also needs OpenVINO's
+  submodule bump).
 - A patch is accepted only if the smoke test (default list and Qwen4) keeps
   every output and logprobs hash on the patched image.
 - The `--base` image is checked once per `OPENVINO_SPEC`, not per patch: that
   build must match the nightly wheel's hashes and throughput, or a difference
   could come from the build options instead of the patch. It does not change
-  when `PATCHES` does.
+  when the patch lists do.
 - The plugin is tied to the commit of the wheel's `libopenvino.so`. After an
   `OPENVINO_SPEC` bump rebuild both variants and repeat the two smoke tests;
   a PR that no longer applies has to be rebased upstream first.
