@@ -1020,7 +1020,12 @@ decode. Where the time goes, so tuning effort is not spent in the wrong place:
   per channel and re-converts the weights on every token.
   openvinotoolkit/openvino#40823 (open, ours) reads the taps from the input
   rows once a sequence has `window - 1` tokens in the call, with the same
-  multiply-add chain: 283 -> 50 ms, decode unchanged. A 2026.5.0 plugin with
+  multiply-add chain: 283 -> 50 ms, decode unchanged. With `cache_interval`
+  1 (draft verification) a flushed state is copied from the input rows
+  straight into the cache when the cache has the input's type; without that,
+  a sequence of exactly `window` tokens lost 5% to the f32 rebuild. Node time
+  at 6144 x 4 taps, bf16, 16 sequences: 4 tokens 664 -> 634 us, 8 tokens
+  1306 -> 756, 64 tokens 11730 -> 3882, output and state bit-identical. A 2026.5.0 plugin with
   #40818 and #40823 kept every smoke-test hash; against #40818 alone, 3 x
   1906-token prefill went 4.46-4.52 -> 3.69-3.72 s on Qwen3.5-0.8B and
   7.97-8.05 -> 7.32-7.44 s on Qwen3.5-2B (16.7-16.8 and 20.8-22.0 s on stock

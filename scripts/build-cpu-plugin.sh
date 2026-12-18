@@ -16,7 +16,7 @@ set -euo pipefail
 
 PATCHES=(
   "40818 b1e0d29cfbeaa7f0b27c8a2475d823874c200d67"  # PagedGatedDeltaNet: q/k once per token
-  "40823 368491b31e854f62ac522db53891c3f1c3f94911"  # PagedCausalConv1D: taps from input rows
+  "40823 c358b042512c92c243b4f713b4adfe26c1a02fe7"  # PagedCausalConv1D: taps from input rows
   "40984 4dd8cec6a124d7e5914042c58e3e70c983e8d2c3"  # PagedSparseAttention: items interleaved over threads
   "40985 e58b23978b89f597f09360dfbcece966ff347abb"  # GatherMatmul: per-row GEMVs in parallel
 )
