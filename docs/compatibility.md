@@ -3,18 +3,16 @@
 ## Requirements
 
 - vLLM `0.35.0`
-- OpenVINO `>= 2026.4.1`; the image pins nightly `2027.0.0.dev20261216`
-  (`5fc37d6390f`, see OpenVINO Upgrades in `upgrade-checklist.md`). It kept
-  every smoke-test hash of `dev20261210`, Qwen4's included, on the stock
-  wheel, the unpatched control build and the patched CPU plugin (all four
-  PRs apply unchanged); against `dev20261210`, alternated, Qwen4 ran 7.60-7.74
-  against 6.81-6.83 tok/s and Qwen3-1.7B decode and GenAI's were unchanged.
-  `dev20261210` kept every hash of `2027.0.0.dev20261208`, although it
-  brings the native GroupedMatMul (#39241) that LFM2.5 and Qwen4 run on.
-  `dev20261208` passed the smoke test
-  with every output and logprobs hash unchanged from `2026.5.0`, and
-  Qwen3-1.7B single-stream decode was the same (30.1-30.3 against 30.3-30.5
-  tok/s, alternated). 2026.5 is the oldest release with the MoE prefill fix
+- OpenVINO `>= 2026.4.1`; the image pins nightly `2027.0.0.dev20261218`
+  (`13e939733fb`, see OpenVINO Upgrades in `upgrade-checklist.md`). Every
+  smoke-test output and logprobs hash has stayed the same from `2026.5.0`
+  through it, on the stock wheel, the unpatched control build and the
+  patched CPU plugin (every patch applies unchanged); the current Qwen4 IR
+  gave the same hashes on `dev20261216` and `dev20261218`, stock and
+  patched. Against `dev20261216`, alternated, the plugin stayed within 5% of
+  GenAI on Qwen3-1.7B and LFM2.5-8B-A1B decode and 8-concurrent throughput.
+  `dev20261210` brought the native GroupedMatMul (#39241) that LFM2.5 and
+  Qwen4 run on. 2026.5 is the oldest release with the MoE prefill fix
   (#39086) that reads IRs exported with 2026.5 (LFM3)
 - Linux x86-64 with AVX2 or newer
 - OpenVINO IR model; HuggingFace source models are not loaded directly
@@ -317,9 +315,9 @@ The 2026-12-17 re-export (optimum-intel `2d0d633`, Transformers 5.27.1; the
 model card asks for OpenVINO `2027.0.0.dev20261217`) names the config
 `qwen4_moe`. vLLM 0.35.0 with Transformers 5.25.1 cannot parse it and stops
 at startup; vLLM's temporary adapter, which rewrites it to `qwen4_exp`, is
-in `v0.36.0rc0` and on main. On main `4dbe93475` with the image's
-`dev20261216` nightly, `--tokenizer-mode=hf` and #57294's check removed, the
-text smoke test passed (new hashes, as expected for a new IR) and a greedy
+in `v0.36.0rc0` and on main. On main `4dbe93475` with `--tokenizer-mode=hf`
+and #57294's check lifted, the text smoke test passed on `dev20261216` and
+`dev20261218` with the same (new) hashes, and on `dev20261216` a greedy
 image request described the image correctly. Qwen4 therefore has no
 smoke-test run on 0.35.0 images until the vLLM 0.36 bump.
 

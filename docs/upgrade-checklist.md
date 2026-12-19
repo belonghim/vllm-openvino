@@ -152,7 +152,7 @@ Rules:
   a PR that no longer applies has to be rebased upstream first.
 
 Published tags: the stock nightly image is
-`quay.io/joopark/vllm-openvino:<vllm>-ov<nightly date>` (`0.35.0-ov20261216`)
+`quay.io/joopark/vllm-openvino:<vllm>-ov<nightly date>` (`0.35.0-ov20261218`)
 and the patched one adds `-patched`; `:patched` moves to the newest patched
 image. The image labels `openvino.cpu-plugin.commit` and
 `openvino.cpu-plugin.patches` name the commit and the PR heads. `:latest`
