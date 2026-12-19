@@ -135,8 +135,10 @@ Tracked upstream:
   without AMX ("Qwen4Exp CPU support requires an x86-64 CPU with AMX
   support"), although the check is about vLLM's QSA kernels, which the
   plugin does not run. With the check removed from a test image, main
-  `4dbe93475` served the current Qwen4 IR (Qwen4 below). Needs an upstream
-  fix before 0.37.
+  `4dbe93475` served the current Qwen4 IR (Qwen4 below).
+  [#75722](https://github.com/vllm-project/vllm/pull/75722) (open, ours)
+  runs the check only on vLLM's `CpuPlatform`; with it, main `4dbe93475`
+  gave the same Qwen4 smoke-test hashes as with the check removed.
 - [#71224](https://github.com/vllm-project/vllm/pull/71224) (open) hands out
   equal slabs instead of equal blocks: `KVCacheConfig.num_blocks` counts
   slabs, and a group holds `blocks_per_slab` blocks per slab. The plugin's
