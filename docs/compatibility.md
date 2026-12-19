@@ -1379,6 +1379,31 @@ plugin on the nightly -> patched): prefill 87 -> 214, decode 13.3 -> 14.2,
 c8 32.8 -> 41.8 tok/s. The lead lasts until the PRs reach a nightly that
 GenAI ships with; the patches then leave the script.
 
+### With MTP
+
+`MTP=k ./scripts/genai-compare.sh` drafts k tokens with the export's MTP
+head on both sides (GenAI: `draft_model` on the same directory,
+`num_assistant_tokens=k`, confidence threshold 0). Qwen3.5-2B-int4, OpenVINO
+and GenAI `2027.0.0.dev20261218`, loaded host (load 14-18), tok/s, plugin /
+GenAI, two runs each on the stock nightly:
+
+| | decode | c8 |
+|---|---|---|
+| no drafts | 22.6 / 22.5 | 109.0 / 109.2 |
+| k=1 | 30.4-30.5 / 24.9-25.9 | 110.0-113.4 / 95.2-100.9 |
+| k=2 | 32.5-32.9 / 23.7-24.3 | 96.5-97.2 / 83.2-83.3 |
+| k=1, patched plugin | 32.9 / 25.6 | 148.4 / 95.5 |
+| k=2, patched plugin | 34.8 / 23.9 | 147.6 / 79.8 |
+
+Same IR, prompts and greedy settings on both sides; on the stock nightly
+this is where the plugin is ahead on single-stream decode: 17-22% at
+k=1 and 35-37% at k=2, and 12-16% at 8 concurrent requests. The lead is the
+draft lm_head cut to 39,525 rows (MTP Speculative Decoding): with
+`VLLM_OPENVINO_MTP_DRAFT_VOCAB=0` the plugin's k=1 fell to GenAI's numbers
+(decode 25.2 against 30.2, c8 101.3 against 108.6), and GenAI's k=2 is no
+faster than its k=1. With the patched plugin the lead is 29-46% on decode
+and 55-85% at 8 concurrent requests.
+
 ## Comparison with OVMS and vLLM's CPU Backend
 
 Same host, `--cpus=8 --memory=16g`, same client (chat completions, greedy,

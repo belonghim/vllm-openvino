@@ -2,7 +2,7 @@
 """One workload for the plugin's API and for OpenVINO GenAI on the same IR.
 
   genai-bench.py api                 # against a running server on 127.0.0.1:8080
-  genai-bench.py genai <model_dir> <threads> <prefix caching 0|1>   # in-process
+  genai-bench.py genai <model_dir> <threads> <prefix caching 0|1> [mtp k]   # in-process
 
 Prints one JSON line: prefill tok/s of a ~2k-token prompt, single-stream
 decode tok/s, the total tok/s of 8 concurrent requests, and the median TTFT
@@ -91,7 +91,7 @@ def bench_api() -> dict:
             "repeat_ttft_ms": statistics.median(repeat)}
 
 
-def bench_genai(model_dir: str, threads: int, prefix_caching: bool) -> dict:
+def bench_genai(model_dir: str, threads: int, prefix_caching: bool, mtp: int) -> dict:
     import os
     import openvino_genai as ov_genai
 
@@ -101,14 +101,20 @@ def bench_genai(model_dir: str, threads: int, prefix_caching: bool) -> dict:
         cfg.do_sample = False
         cfg.ignore_eos = True
         cfg.apply_chat_template = False
+        if mtp:
+            cfg.num_assistant_tokens = mtp
+            cfg.assistant_confidence_threshold = 0.0
         return cfg
 
     sched = ov_genai.SchedulerConfig()
     sched.cache_size = 4
     sched.max_num_batched_tokens = 2048
     sched.enable_prefix_caching = prefix_caching
-    pipe = ov_genai.ContinuousBatchingPipeline(
-        model_dir, sched, "CPU", {"INFERENCE_NUM_THREADS": threads})
+    props = {"INFERENCE_NUM_THREADS": threads}
+    if mtp:
+        # The export's openvino_mtp_model.xml, as GenAI's VLM samples load it.
+        props["draft_model"] = ov_genai.draft_model(model_dir, "CPU")
+    pipe = ov_genai.ContinuousBatchingPipeline(model_dir, sched, "CPU", props)
     # A VLM export has no openvino_model.xml and takes an image list per prompt.
     vlm = not os.path.exists(os.path.join(model_dir, "openvino_model.xml"))
 
@@ -144,5 +150,6 @@ if __name__ == "__main__":
     if sys.argv[1] == "api":
         result = bench_api()
     else:
-        result = bench_genai(sys.argv[2], int(sys.argv[3]), sys.argv[4] == "1")
+        result = bench_genai(sys.argv[2], int(sys.argv[3]), sys.argv[4] == "1",
+                             int(sys.argv[5]) if len(sys.argv) > 5 else 0)
     print(json.dumps({k: round(v, 1) for k, v in result.items()}))
