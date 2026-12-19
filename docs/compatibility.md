@@ -127,6 +127,16 @@ Tracked upstream:
   The warmup passes whichever field the installed vLLM has. Main `4dbe93475`
   (0.36.0rc1.dev380) and 0.35.0 then passed the smoke test with the default
   frontend, every output and logprobs hash unchanged.
+- [#57294](https://github.com/vllm-project/vllm/pull/57294) (main after
+  0.36.0rc0, `ece69698e`; not on `releases/v0.36.0`) adds vLLM's own Qwen4
+  CPU backend, and `Qwen4ExpForConditionalGenerationConfig` now calls its
+  `verify_cpu_config` whenever `current_platform.is_cpu()`. The plugin's
+  platform is `PlatformEnum.CPU`, so Qwen4 fails at startup on any host
+  without AMX ("Qwen4Exp CPU support requires an x86-64 CPU with AMX
+  support"), although the check is about vLLM's QSA kernels, which the
+  plugin does not run. With the check removed from a test image, main
+  `4dbe93475` served the current Qwen4 IR (Qwen4 below). Needs an upstream
+  fix before 0.37.
 - [#71224](https://github.com/vllm-project/vllm/pull/71224) (open) hands out
   equal slabs instead of equal blocks: `KVCacheConfig.num_blocks` counts
   slabs, and a group holds `blocks_per_slab` blocks per slab. The plugin's
@@ -300,6 +310,16 @@ checkpoint's native `tokenization_qwen4.py`; the IR ships the Jinja
 native chat encoding"). With `--tokenizer-mode=hf` the text smoke test on main
 `cf60410fc` kept both hashes, and a greedy image request gave the same prompt
 token count and text as on 0.35.0 (so did Qwen3.5 and Gemma-4).
+
+The 2026-12-17 re-export (optimum-intel `2d0d633`, Transformers 5.27.1; the
+model card asks for OpenVINO `2027.0.0.dev20261217`) names the config
+`qwen4_moe`. vLLM 0.35.0 with Transformers 5.25.1 cannot parse it and stops
+at startup; vLLM's temporary adapter, which rewrites it to `qwen4_exp`, is
+in `v0.36.0rc0` and on main. On main `4dbe93475` with the image's
+`dev20261216` nightly, `--tokenizer-mode=hf` and #57294's check removed, the
+text smoke test passed (new hashes, as expected for a new IR) and a greedy
+image request described the image correctly. Qwen4 therefore has no
+smoke-test run on 0.35.0 images until the vLLM 0.36 bump.
 
 Measured on the int4 IR (8 CPUs, 64 GiB, OpenVINO `2027.0.0.dev20261208`):
 - Greedy output matched GenAI's continuous-batching `VLMPipeline` for 64
@@ -696,6 +716,16 @@ ids and spreads q over them for verification. Drafts are verified, so this
 changes speed, not output. A `Gather` on the compressed weight was slower
 than the full lm_head.
 
+The draft is what is left to tune, and little of it is overhead. On
+Qwen3.5-0.8B with k=2 on the patched plugin it is 5.7-6.8 ms of a 29 ms
+(1 request) to 49-56 ms (8) step; the two MTP infers take 3.0-3.2 ms
+(catch-up) and 2.2-2.4 ms (chain), embedding and argmax 0.5 ms. The
+39,525-row u8 draft lm_head is 1.18 ms of an infer, at the bandwidth limit.
+A second infer request for the chain, so the two shapes do not alternate on
+one request, changed nothing. A `u4` copy of the draft lm_head would save
+about 1.2 ms a step (4% of single-request MTP) for a requantization step in
+the loader; not done.
+
 The low ids alone cover English and code but not Korean: byte-level BPE
 orders tokens by merge rank, and only 36 of Qwen3.5's 6,807 Hangul tokens are
 below 32k (median id 189k). On Qwen3.5-2B's own outputs the first 32k ids
@@ -854,6 +884,9 @@ decode. Where the time goes, so tuning effort is not spent in the wrong place:
   Scheduling and output processing are too small to move to a
   worker thread: 0.2 / 0.5 / 0.8 ms of 15 / 23 / 49 ms steps at 1 / 16 / 64
   greedy requests on Qwen2.5-Coder-0.5B, 1.8 of 150 ms on Qwen3-1.7B at 64.
+  Hybrid-PA and Gemma-4 are the same on the patched plugin: `infer` was
+  96-98% of the step on Qwen3.5-0.8B and gemma-4-E2B at 1 / 8 / 32
+  concurrent greedy requests, with the steps back to back.
 - **Infer calls pass `share_outputs=True`.** The Python `InferRequest.infer`
   copies every output by default, and the runner reads outputs through
   `get_tensor` anyway: 128 x 152k logits took 25 ms to copy. Skipping the copy

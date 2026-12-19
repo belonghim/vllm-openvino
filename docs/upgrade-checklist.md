@@ -219,7 +219,10 @@ podman push $R:<vllm>-ov<date>-patched && podman push $R:patched
    recorded cold on a loaded host, 7.5 tok/s against 13 warm). From vLLM
    0.36 the IR needs `--tokenizer-mode=hf` (`compatibility.md`, Qwen4); add it
    to the README and this command, and move the baseline entry to the new
-   label:
+   label. The current IR (re-exported 2026-12-17, `qwen4_moe`) does not start
+   on vLLM 0.35.0, so this run waits for that bump, and the baseline entry
+   (old IR) is replaced then. vLLM main also needs #57294's AMX check lifted
+   (`compatibility.md`, Upstream vLLM Compatibility):
 
    ```bash
    SMOKE_MEMORY=32g SMOKE_MODELS="Qwen4-35B-A3B-int4-ov --language-model-only" \
