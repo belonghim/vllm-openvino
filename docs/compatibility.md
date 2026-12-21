@@ -137,6 +137,10 @@ Tracked upstream:
   [#75722](https://github.com/vllm-project/vllm/pull/75722) (open, ours)
   runs the check only on vLLM's `CpuPlatform`; with it, main `4dbe93475`
   gave the same Qwen4 smoke-test hashes as with the check removed.
+  `v0.36.0rc1` (`89a179d97`) does not include #57294: it passed the full
+  smoke test with every output and logprobs hash unchanged, and served the
+  current Qwen4 IR (`--tokenizer-mode=hf`) without any check lifted, with
+  the same hashes as main `4dbe93475` with the check removed.
 - [#71224](https://github.com/vllm-project/vllm/pull/71224) (open) hands out
   equal slabs instead of equal blocks: `KVCacheConfig.num_blocks` counts
   slabs, and a group holds `blocks_per_slab` blocks per slab. The plugin's
