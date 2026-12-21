@@ -138,9 +138,14 @@ Tracked upstream:
   runs the check only on vLLM's `CpuPlatform`; with it, main `4dbe93475`
   gave the same Qwen4 smoke-test hashes as with the check removed.
   `v0.36.0rc1` (`89a179d97`) does not include #57294: it passed the full
-  smoke test with every output and logprobs hash unchanged, and served the
-  current Qwen4 IR (`--tokenizer-mode=hf`) without any check lifted, with
-  the same hashes as main `4dbe93475` with the check removed.
+  smoke test on both frontends with every output and logprobs hash
+  unchanged, and served the current Qwen4 IR (`--tokenizer-mode=hf`) without
+  any check lifted, with the same hashes as main `4dbe93475` with the check
+  removed; Qwen3.5, Gemma-4 and Qwen4 image requests worked (Qwen3.5 and
+  Gemma-4 also on Rust). Main `5c87bb10d` (0.36.0rc1.dev514; includes
+  #75728, which removes `vllm/v1/sample` and `vllm/v1/spec_decode`, #75768,
+  #63851 and #75415, none of which the plugin uses) passed the full smoke
+  test with every hash unchanged.
 - [#71224](https://github.com/vllm-project/vllm/pull/71224) (open) hands out
   equal slabs instead of equal blocks: `KVCacheConfig.num_blocks` counts
   slabs, and a group holds `blocks_per_slab` blocks per slab. The plugin's
@@ -1582,4 +1587,6 @@ integration is released or supports the current vLLM.
   openvinotoolkit/openvino#36346, kept `auto` on Python; without it a text
   model started on Rust and `prompt_logprobs` returned 200 (the 2026.5.1
   release wheel has no such entry). `VLLM_USE_RUST_FRONTEND=1` still forces
-  Rust and the 200.
+  Rust and the 200. `v0.36.0rc1` has neither: it defaults to `0` (Python),
+  and an explicit `auto` starts a text model on Rust (`prompt_logprobs` 200)
+  and multimodal models on Python (`reason=multimodal`).
