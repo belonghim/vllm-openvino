@@ -150,6 +150,10 @@ Rules:
 - The plugin is tied to the commit of the wheel's `libopenvino.so`. After an
   `OPENVINO_SPEC` bump rebuild both variants and repeat the two smoke tests;
   a PR that no longer applies has to be rebased upstream first.
+- Add openvinotoolkit/openvino#41341 (Qwen4's n-gram table: less anonymous
+  memory, faster uncached prefill; numbers under Qwen4 in `compatibility.md`)
+  at the next `OPENVINO_SPEC` bump if it is still open. It is based on #41246,
+  which `dev20261218` does not contain, so it does not apply to that commit.
 
 Published tags: the stock nightly image is
 `quay.io/joopark/vllm-openvino:<vllm>-ov<nightly date>` (`0.35.0-ov20261218`)

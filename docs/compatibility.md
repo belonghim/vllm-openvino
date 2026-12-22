@@ -351,6 +351,16 @@ Measured on the int4 IR (8 CPUs, 64 GiB, OpenVINO `2027.0.0.dev20261208`):
   tokens), and with 70% of it filled, leaving 4.1 GB of page cache for the
   mapped files, decode stayed at 12.4-12.8 tok/s, since each step reads only a
   few rows of the n-gram table.
+- The 2026-12-17 IR stores the n-gram table as `i4` (10.2 GB, plus 0.3 GB of
+  `f16` scales) instead of 20.8 GB. The CPU plugin expands the scales to 0.64
+  GB of anonymous `f32`, and rows not in the page cache are read with the
+  kernel's default readahead. openvinotoolkit/openvino#41341 (open) keeps the
+  scales mapped and prefetches the rows. On the patched plugin (vLLM
+  0.36.0rc1, 8 CPUs, 32 GiB, text only, two alternated rounds) it raised the
+  pool from 20.7k to 24.8k tokens, cut the TTFT of a 1.3k-token prompt whose
+  rows were not cached from 8.0-14.1 s (median 10.1) to 7.5-9.3 (8.5), and
+  left the output unchanged. It is not in `PATCHES`: see Patched CPU Plugin
+  in `upgrade-checklist.md`.
 - Cold prefill 86 tok/s (3.8k tokens), decode 12.4 tok/s single and 12.8 at
   3.8k context, against GenAI's 78 and 13. MTP: see MTP Speculative Decoding.
 - The model mixes Japanese and Chinese into Korean answers; GenAI gives the
@@ -846,18 +856,38 @@ Greedy output first diverged from the non-speculative run at near-ties
 ("Is"/"is"), as two-token verify steps change the numerics. An image
 request under MTP described the image correctly.
 
-Gemma-4 MTP is not supported. Its drafter is a separate 4-layer model
-(`google/gemma-4-*-it-assistant`) whose attention layers have only Q
-projections and read K/V from the target's last full-attention and last
-sliding-window layers. OpenVINO GenAI 2026.4 runs it only in its stateful
-SDPA pipeline at batch 1, on a target exported with extra outputs
-(`mtp_last_hidden_state`, `mtp_{full,sliding}_attention_{key,value}`).
-openvinotoolkit/openvino#38519 (in 2026.5, as
-`paged_attention_transformation(..., is_draft_model=True)`) turns the
-drafter's SDPA into PagedAttention, and openvino.genai#4686 (open) builds
-continuous-batching Gemma-4 MTP on it. The export is still missing:
-optimum-intel #1763 is open (#1911 closed unmerged) and genai#4686 exports
-with its fork. Revisit once #1763 merges; until then use n-gram on Gemma-4.
+Gemma-4 MTP is not supported yet; nothing upstream blocks it any more. Its
+drafter is a separate 4-layer model (`google/gemma-4-*-it-assistant`) whose
+attention layers have only Q projections and read K/V from the target's last
+full-attention and last sliding-window layers that own a cache (14 and 13 on
+E2B). It has no KV cache of its own, and drafts every token of a round from
+the position of the last accepted token. optimum-intel main exports it since
+#1763 (after v2.4.1; `--task text-generation`, 158 MB at fp16 for E2B). The
+served target IR needs no re-export: the hidden state is its lm_head input.
+`paged_attention_transformation(..., is_draft_model=True)`
+(openvinotoolkit/openvino#38519, in 2026.5) turns the drafter's SDPA into
+PagedAttention. openvino.genai#4686 (open) runs it on the target's own block
+pool, greedy only and with prefix caching off.
+
+A standalone driver on `dev20261218` did the same with gemma-4-E2B-it-int4:
+the drafter read the target's cache tensors under the same block numbers. Its
+cache precision must be set to the target's (`u8`; it compiled to `bf16` by
+default). 8 CPUs, one request, greedy, 192 tokens, four English, Korean and
+code prompts:
+
+| k | tok/s | tokens per step | drafter's share of the time |
+|---|---|---|---|
+| 0 | 19.9-20.5 | 1.00 | - |
+| 1 | 30.7 | 1.58 | 5% |
+| 2 | 34.2-34.6 | 1.87 | 8% |
+| 3 | 35.0-35.9 | 2.07 | 11-12% |
+| 4 | 37.6 | 2.21 | 12% |
+| 6 | 36.8 | 2.35 | 16% |
+
+Output matched k=0 for at least 34 tokens on every prompt and for all 192 on
+some; verify steps of several tokens change the numerics, as on Qwen3.5. Not
+measured: concurrent requests, sampling, prefix cache hits and chunked
+prefill. Until the plugin has it, use n-gram on Gemma-4.
 
 ## Performance Profile
 
@@ -1091,7 +1121,11 @@ decode. Where the time goes, so tuning effort is not spent in the wrong place:
   straight into the cache when the cache has the input's type; without that,
   a sequence of exactly `window` tokens lost 5% to the f32 rebuild. Node time
   at 6144 x 4 taps, bf16, 16 sequences: 4 tokens 664 -> 634 us, 8 tokens
-  1306 -> 756, 64 tokens 11730 -> 3882, output and state bit-identical. A 2026.5.0 plugin with
+  1306 -> 756, 64 tokens 11730 -> 3882, output and state bit-identical. The
+  pinned head (`0dfd2a43`) only restructures that code after review: the full
+  smoke test keeps every hash, Qwen4's current IR gives the stock plugin's
+  (vLLM 0.36.0rc1), and LFM3-1.7B decodes at 25.5-26.4 tok/s against 26.4-26.6
+  before, alternated. A 2026.5.0 plugin with
   #40818 and #40823 kept every smoke-test hash; against #40818 alone, 3 x
   1906-token prefill went 4.46-4.52 -> 3.69-3.72 s on Qwen3.5-0.8B and
   7.97-8.05 -> 7.32-7.44 s on Qwen3.5-2B (16.7-16.8 and 20.8-22.0 s on stock
