@@ -856,38 +856,57 @@ Greedy output first diverged from the non-speculative run at near-ties
 ("Is"/"is"), as two-token verify steps change the numerics. An image
 request under MTP described the image correctly.
 
-Gemma-4 MTP is not supported yet; nothing upstream blocks it any more. Its
-drafter is a separate 4-layer model (`google/gemma-4-*-it-assistant`) whose
-attention layers have only Q projections and read K/V from the target's last
-full-attention and last sliding-window layers that own a cache (14 and 13 on
-E2B). It has no KV cache of its own, and drafts every token of a round from
-the position of the last accepted token. optimum-intel main exports it since
-#1763 (after v2.4.1; `--task text-generation`, 158 MB at fp16 for E2B). The
-served target IR needs no re-export: the hidden state is its lm_head input.
+### Gemma-4
+
+The drafter is a separate 4-layer model (`google/gemma-4-*-it-assistant`)
+passed as `speculative_config.model`, as in vLLM. Its attention layers have
+only Q projections and read K/V from the target's last full-attention and
+last sliding-window layers that own a cache (14 and 13 on E2B). optimum-intel
+exports it since #1763 (on main, after v2.4.1; `--task text-generation`, 158
+MB at fp16 for E2B); the target IR is served as it is.
+
 `paged_attention_transformation(..., is_draft_model=True)`
 (openvinotoolkit/openvino#38519, in 2026.5) turns the drafter's SDPA into
-PagedAttention. openvino.genai#4686 (open) runs it on the target's own block
-pool, greedy only and with prefix caching off.
+PagedAttention that never writes the cache. The loader compiles it with the
+main model's cache precision (alone it compiled to `bf16`) and checks that
+the block shapes match; `SharedKVMtpProposer` binds the main model's cache
+tensors and passes the request's own block table. The drafter therefore adds
+nothing to the KV pool and needs no catch-up, so chunked prefill, prefix
+cache hits and preemption work without extra handling (openvino.genai#4686,
+open, turns prefix caching off and drafts greedy requests only). Every draft
+of a step is queried at the position of the last sampled token.
 
-A standalone driver on `dev20261218` did the same with gemma-4-E2B-it-int4:
-the drafter read the target's cache tensors under the same block numbers. Its
-cache precision must be set to the target's (`u8`; it compiled to `bf16` by
-default). 8 CPUs, one request, greedy, 192 tokens, four English, Korean and
-code prompts:
+gemma-4-E2B-it-int4 on the stock `dev20261218` (8 CPUs, 192 tokens, four
+English, Korean and code prompts; sampled: `temperature=0.7, top_k=64,
+top_p=0.95`; 4, 8 and 16 greedy requests at once, 128 tokens), tok/s:
 
-| k | tok/s | tokens per step | drafter's share of the time |
-|---|---|---|---|
-| 0 | 19.9-20.5 | 1.00 | - |
-| 1 | 30.7 | 1.58 | 5% |
-| 2 | 34.2-34.6 | 1.87 | 8% |
-| 3 | 35.0-35.9 | 2.07 | 11-12% |
-| 4 | 37.6 | 2.21 | 12% |
-| 6 | 36.8 | 2.35 | 16% |
+| k | 1 greedy | 1 sampled | 4 | 8 | 16 | acceptance |
+|---|---|---|---|---|---|---|
+| 0 | 19.6-20.1 | 19.5-19.6 | 63-66 | 114-115 | 209-214 | - |
+| 1 | 29.3-29.9 | 27.1 | 72-77 | 132-135 | 207-209 | 0.56 |
+| 2 | 34.2-34.5 | 30.6 | 75-77 | 129-133 | 176-178 | 0.45 |
+| 3 | 35.8 | 31.9 | 73 | 126 | 159 | 0.37 |
+| 4 | 34.2 | - | 74 | 111 | 136 | 0.30 |
 
-Output matched k=0 for at least 34 tokens on every prompt and for all 192 on
-some; verify steps of several tokens change the numerics, as on Qwen3.5. Not
-measured: concurrent requests, sampling, prefix cache hits and chunked
-prefill. Until the plugin has it, use n-gram on Gemma-4.
+k=2 suits up to 8 concurrent requests, k=1 costs nothing at 16. With
+numerics that do not depend on how many tokens a step has (`f32` inference,
+`f16` KV cache, dynamic quantization off), k=2 to 4 gave exactly the output of
+k=0: sequential, concurrent, on prefix cache hits, with 256-token prefill
+chunks, on a prompt longer than the 512-token window, and through 19
+preemptions. With the defaults it diverges at near-ties like Qwen3.5, and
+even first-token logprobs differ from k=0: returning the hidden state changes
+the `bf16` rounding of the main model. Over 12 prompts the top-2 logprobs are
+0.39 off `f32` on average at k=2 and 0.42 at k=0, with the same top token in
+all; with `f32` k=0 and k=2 agree exactly. Image requests, the Rust frontend
+and vLLM 0.36.0rc1 work.
+
+Only E2B was measured. `gemma4_unified_assistant` (the drafter of
+gemma-4-12B) has no optimum-intel export.
+
+Drawing a token from a probability row (drafts, and verification of sampled
+requests) uses a cumulative sum instead of `torch.multinomial`: 0.26 against
+4.3 ms on Gemma's 262k vocabulary, 25.5 -> 30.6 tok/s for a sampled request
+at k=2.
 
 ## Performance Profile
 

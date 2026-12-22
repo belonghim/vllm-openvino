@@ -10,6 +10,7 @@ import numpy as np
 import torch
 
 import vllm_openvino.worker_v1.openvino_worker_v1  # noqa: F401 (must import)
+from vllm_openvino.sampler import draw_token
 from vllm_openvino.worker_v1.openvino_model_runner_v1 import (
     OpenVINOModelRunnerV1 as Runner, apply_grammar_bitmask, fill_ngram_history)
 
@@ -131,8 +132,7 @@ def sampled_first_token_error(q, num_trials=20000):
     p = logits.softmax(-1)
     first, second, accepted = torch.zeros(6), torch.zeros(6), 0
     for _ in range(num_trials):
-        draft = 2 if q is None else int(
-            torch.multinomial(q, 1, generator=generator))
+        draft = 2 if q is None else draw_token(q, generator)
         out = stub._verify_sampled_drafts(
             logits, [draft], 1, None if q is None else [q])
         first[out[0]] += 1

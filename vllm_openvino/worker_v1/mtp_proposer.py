@@ -17,6 +17,8 @@ import openvino as ov
 import torch
 from vllm.config import VllmConfig
 
+from vllm_openvino.sampler import draw_token
+
 
 class MtpProposer:
 
@@ -41,7 +43,7 @@ class MtpProposer:
         self,
         spans: list[tuple[int, int, int, int, bool, list[int]]],
         token_ids_cpu: np.ndarray,
-        kv_cache: tuple[ov.Tensor, ov.Tensor],
+        kv_caches: list[tuple[ov.Tensor, ov.Tensor]],
         block_size: int,
         sampling_metadata,
         random_rows: set[int],
@@ -58,6 +60,7 @@ class MtpProposer:
         if not catch_up:
             return drafts, draft_probs
         hidden = self.model.last_hidden_states
+        kv_cache = kv_caches[-1]  # the MTP layer's follows the main layers'
         # Copied first: the main embeddings may alias the embedding model's
         # output buffer, which the next embedding infer overwrites.
         main_embeds = [
@@ -140,9 +143,8 @@ class MtpProposer:
                 torch.tensor([batch_rows[n] for n in sel]))
             for m, n in enumerate(sel):
                 probs[n] = q[m]
-                tokens[n] = torch.multinomial(
-                    q[m], 1,
-                    generator=sampling_metadata.generators.get(batch_rows[n]))
+                tokens[n] = draw_token(
+                    q[m], sampling_metadata.generators.get(batch_rows[n]))
         ids = self.model.mtp_draft_ids
         if ids is not None:
             tokens = ids[tokens]
@@ -195,3 +197,84 @@ class MtpProposer:
         mtp_hidden = request.get_tensor(self._chain_hidden).data
         return (logits.reshape(len(num_new), -1),
                 mtp_hidden[ends - 1])
+
+
+class SharedKVMtpProposer(MtpProposer):
+    """Gemma-4 MTP: the drafter is a separate assistant model without a KV
+    cache. Its layers only project queries and read the main model's cache
+    under the request's own block table, so it has nothing to catch up on
+    and prefix hits, chunked prefill and preemption need no handling. Every
+    draft of a step is queried at the position of the last sampled token,
+    whose KV the main model has not computed yet: the first from its
+    embedding and the lm_head input it was sampled from, each further one
+    from the previous draft and the drafter's own hidden state."""
+
+    def propose(
+        self,
+        spans: list[tuple[int, int, int, int, bool, list[int]]],
+        token_ids_cpu: np.ndarray,
+        kv_caches: list[tuple[ov.Tensor, ov.Tensor]],
+        block_size: int,
+        sampling_metadata,
+        random_rows: set[int],
+        index_caches: list[tuple[str, ov.Tensor]] | None = None,
+    ) -> tuple[list[list[int]], list[list[torch.Tensor]]]:
+        drafts: list[list[int]] = [[] for _ in spans]
+        draft_probs: list[list[torch.Tensor]] = [[] for _ in spans]
+        # (span, position of its last token)
+        active = [(i, past + num_new)
+                  for i, (_, past, num_new, _, emitted, _) in enumerate(spans)
+                  if emitted]
+        if not active:
+            return drafts, draft_probs
+        request = self.model.mtp_request
+        for name, layer in self.model.mtp_shared_kv.items():
+            request.set_tensor(
+                name, kv_caches[layer][name.startswith("value_cache.")])
+        tokens = [token_ids_cpu[spans[i][0], pos] for i, pos in active]
+        hidden = self.model.last_hidden_states[  # [tokens, 1, hidden]
+            [spans[i][3] + spans[i][2] - 1 for i, _ in active]
+        ].reshape(len(active), -1)
+        for step in range(self.k):
+            logits, hidden = self._infer_shared(
+                hidden, self._embed(tokens), [pos for _, pos in active],
+                [spans[i][5][:-(-pos // block_size)] for i, pos in active])
+            tokens, probs = self._next_tokens(
+                logits, [spans[i][0] for i, _ in active], sampling_metadata,
+                random_rows)
+            for (i, _), token, q in zip(active, tokens, probs):
+                drafts[i].append(token)
+                if q is not None:
+                    draft_probs[i].append(q)
+            # The next draft would sit at pos + step + 2.
+            keep = [n for n, (_, pos) in enumerate(active)
+                    if pos + step + 2 < self.max_model_len]
+            if not keep:
+                break
+            active = [active[n] for n in keep]
+            tokens = [tokens[n] for n in keep]
+            hidden = hidden[keep]
+        return drafts, draft_probs
+
+    def _infer_shared(self, hidden: np.ndarray, embeds: np.ndarray,
+                      positions: list[int], block_tables: list[list[int]],
+                      ) -> tuple[np.ndarray, np.ndarray]:
+        """Logits and hidden state of one query per request."""
+        n = len(positions)
+        self._max_ctx[()] = max(positions)
+        request = self.model.mtp_request
+        request.infer({
+            "inputs_embeds": np.concatenate(
+                [embeds, hidden], axis=1, dtype=np.float32),
+            "position_ids": np.asarray(positions, dtype=np.int64),
+            "max_context_len": self._max_ctx_ov,
+            # Computed tokens; the transformed drafter counts the last of
+            # them as its one new token.
+            "past_lens": np.asarray(positions, dtype=np.int32),
+            "subsequence_begins": np.arange(n + 1, dtype=np.int32),
+            "block_indices_begins": np.cumsum(
+                [0] + [len(blocks) for blocks in block_tables], dtype=np.int32),
+            "block_indices": np.concatenate(block_tables).astype(np.int32),
+        }, share_outputs=True)
+        return (request.get_tensor("logits").data.reshape(n, -1),
+                request.get_tensor("last_hidden_state").data.reshape(n, -1))

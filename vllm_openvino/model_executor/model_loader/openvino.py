@@ -288,6 +288,47 @@ def _draft_token_ids(model_config: ModelConfig,
     return ids
 
 
+def _add_hidden_states_result(model: ov.Model, hidden: ov.Output) -> None:
+    result = ov.opset8.result(hidden)
+    result.output(0).get_tensor().set_names({"last_hidden_state"})
+    model.add_results([result])
+
+
+def prepare_shared_kv_drafter(model: ov.Model, drafter: ov.Model,
+                              drafter_dir: Path, text_config) -> dict[str, int]:
+    """Gemma-4 MTP: the assistant model has no KV cache, its layers read the
+    cache of the last target layer of their attention type that owns one.
+    Returns the main KV layer behind each cache input of the drafter. The
+    main model also returns the lm_head input of every token
+    (``last_hidden_state``) and must already be PagedAttention- and
+    gather-before-matmul-transformed."""
+    lm_head, _ = find_llm_matmul(model)
+    hidden = lm_head.input_value(0).get_node().input_value(0)
+    hidden_size = hidden.get_partial_shape()[-1].get_length()
+    # The drafter reads a token embedding and a hidden state, concatenated.
+    drafter_width = drafter.input("inputs_embeds").get_partial_shape()[-1].get_length()
+    if drafter_width != 2 * hidden_size:
+        raise ValueError(
+            f"The drafter in {drafter_dir} is for a target with hidden size "
+            f"{drafter_width // 2}; this model's is {hidden_size}.")
+    _add_hidden_states_result(model, hidden)
+    model.validate_nodes_and_infer_types()
+
+    paged_attention_transformation(drafter, is_draft_model=True)
+    if has_op_with_type(drafter, "ScaledDotProductAttention"):
+        raise ValueError(
+            f"Could not transform every attention layer of the drafter in "
+            f"{drafter_dir} to PagedAttention.")
+    drafter_types = json.loads((drafter_dir / "config.json").read_text())[
+        "text_config"]["layer_types"]
+    num_shared = getattr(text_config, "num_kv_shared_layers", 0) or 0
+    own_types = text_config.layer_types[:len(text_config.layer_types) - num_shared]
+    last_layer = {layer_type: i for i, layer_type in enumerate(own_types)}
+    names = (inp.get_any_name() for inp in drafter.inputs)
+    return {name: last_layer[drafter_types[int(name.rsplit(".", 1)[1])]]
+            for name in names if name.startswith(("key_cache.", "value_cache."))}
+
+
 def prepare_mtp_models(model: ov.Model, mtp_model: ov.Model,
                        model_config: ModelConfig) -> np.ndarray | None:
     """MTP drafting as OpenVINO GenAI's mtp_model_transforms: the main model
@@ -306,9 +347,7 @@ def prepare_mtp_models(model: ov.Model, mtp_model: ov.Model,
         hidden = next(op for op in model.get_ops()
                       if op.get_friendly_name() == producer["producer"]
                       ).output(producer["output_index"])
-    hidden_result = ov.opset8.result(hidden)
-    hidden_result.output(0).get_tensor().set_names({"last_hidden_state"})
-    model.add_results([hidden_result])
+    _add_hidden_states_result(model, hidden)
 
     indices = _sampled_tokens_indices()
     mtp_hidden = next(
@@ -402,7 +441,7 @@ class OpenVINOCausalLM(nn.Module):
         preloaded_model_type: str | None = None,
         preloaded_ssm_state_shapes: dict | None = None,
         preloaded_ov_model: ov.Model | None = None,
-        use_mtp: bool = False,
+        mtp_dir: str | None = None,
     ) -> None:
         super().__init__()
         self.model_config = model_config
@@ -451,12 +490,18 @@ class OpenVINOCausalLM(nn.Module):
         ov_model.validate_nodes_and_infer_types()
         mtp_model = None
         self.mtp_draft_ids: torch.Tensor | None = None
-        if use_mtp:
+        # Gemma-4: main KV layer read by each cache input of the drafter.
+        self.mtp_shared_kv: dict[str, int] | None = None
+        if mtp_dir is not None and (model_dir / MTP_IR).exists():
             mtp_model = ov_core.read_model(str(model_dir / MTP_IR))
             apply_paged_attention_transformation(mtp_model, ATTENTION_ONLY)
             draft_ids = prepare_mtp_models(ov_model, mtp_model, model_config)
             if draft_ids is not None:
                 self.mtp_draft_ids = torch.from_numpy(draft_ids)
+        elif mtp_dir is not None:
+            mtp_model = ov_core.read_model(str(Path(mtp_dir) / "openvino_model.xml"))
+            self.mtp_shared_kv = prepare_shared_kv_drafter(
+                ov_model, mtp_model, Path(mtp_dir), model_config.hf_text_config)
         ov_device = "CPU"
 
         perf_mode = envs.VLLM_OPENVINO_PERFORMANCE_MODE
@@ -553,8 +598,24 @@ class OpenVINOCausalLM(nn.Module):
         self.last_hidden_states: np.ndarray | None = None
         self.last_inputs_embeds: np.ndarray | None = None
         if mtp_model is not None:
+            mtp_hint = main_hint
+            if self.mtp_shared_kv is not None:
+                # The drafter alone would compile to another cache precision.
+                kv_type = ov_compiled.input("key_cache.0").get_element_type()
+                mtp_hint = {**perf_hint, "KEY_CACHE_PRECISION": kv_type,
+                            "VALUE_CACHE_PRECISION": kv_type}
             self.ov_mtp_compiled = ov_core.compile_model(
-                mtp_model, ov_device, main_hint)
+                mtp_model, ov_device, mtp_hint)
+            for name, layer in (self.mtp_shared_kv or {}).items():
+                port = self.ov_mtp_compiled.input(name)
+                main = ov_compiled.input(f"{name.split('.')[0]}.{layer}")
+                if (port.get_element_type() != main.get_element_type()
+                        or port.get_partial_shape() != main.get_partial_shape()):
+                    raise ValueError(
+                        f"Drafter {name} is {port.get_element_type()} "
+                        f"{port.get_partial_shape()}, the main model's layer "
+                        f"{layer} is {main.get_element_type()} "
+                        f"{main.get_partial_shape()}.")
             self.mtp_request = self.ov_mtp_compiled.create_infer_request()
 
         # Hybrid PA models additionally expose a linear-attention paged-state
@@ -1254,7 +1315,8 @@ def get_model(
             preloaded_model_type=preloaded_model_type,
             preloaded_ssm_state_shapes=preloaded_ssm_state_shapes,
             preloaded_ov_model=preloaded_ov_model,
-            use_mtp=spec_config is not None and spec_config.method == "mtp",
+            mtp_dir=(spec_config.model if spec_config is not None
+                     and spec_config.method == "mtp" else None),
         )
 
  

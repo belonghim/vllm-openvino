@@ -28,11 +28,17 @@ IMAGE="${IMAGE:-quay.io/joopark/vllm-openvino}"
 SMOKE_ENV_ARGS=()
 for opt in ${SMOKE_ENV:-}; do SMOKE_ENV_ARGS+=(-e "$opt"); done
 MODEL_BASE="${MODEL_BASE:-$HOME/hf/OpenVINO}"
+# Gemma-4 MTP assistant IR (export command in the README), mounted at /drafter.
+DRAFTER_ARGS=()
+[[ -d "$MODEL_BASE/gemma-4-E2B-it-assistant-ov" ]] \
+  && DRAFTER_ARGS=(-v "$MODEL_BASE/gemma-4-E2B-it-assistant-ov:/drafter:Z")
 
 # "<model dir> [ENV=VALUE | --serve-arg]..."
 MODELS=(
   "Qwen3-1.7B-int4-ov"
   "gemma-4-E2B-it-int4-ov"
+  # Drafter without a KV cache, reading the main model's blocks.
+  "gemma-4-E2B-it-int4-ov --speculative-config={\"method\":\"mtp\",\"model\":\"/drafter\",\"num_speculative_tokens\":2}"
   "LFM3-1.7B-int4-ov"
   "Qwen3.5-0.8B-int4-ov"
   # Hybrid-PA without block checkpoints: per-request state slots, draft slots.
@@ -105,6 +111,7 @@ run_model_perf() {
     -p 8080:8080 --cpus=8 --memory="$SMOKE_MEMORY" \
     -v "$PROJECT_ROOT/vllm_openvino:/opt/app-root/vllm_openvino:Z" \
     -v "$model_dir:/models:Z" \
+    "${DRAFTER_ARGS[@]}" \
     "${SMOKE_ENV_ARGS[@]}" \
     "${env_args[@]}" \
     "$IMAGE" \

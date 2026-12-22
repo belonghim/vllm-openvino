@@ -19,7 +19,7 @@ from vllm.v1.attention.backend import AttentionMetadata
 
 from vllm_openvino.attention.backends.openvino import OpenVINOAttentionMetadata
 from vllm_openvino.model_executor.model_loader.openvino import get_model
-from vllm_openvino.sampler import SamplingMetadata
+from vllm_openvino.sampler import SamplingMetadata, draw_token
 from vllm_openvino.worker_v1.input_batch import CachedRequestState, InputBatch
 from vllm_openvino.utils import StepStatsLogger
 
@@ -371,8 +371,11 @@ class OpenVINOModelRunnerV1:
                 dtype=np.int64)
 
         if self._use_mtp:
-            from vllm_openvino.worker_v1.mtp_proposer import MtpProposer
-            self.drafter = MtpProposer(self.vllm_config, self.model)
+            from vllm_openvino.worker_v1.mtp_proposer import (
+                MtpProposer, SharedKVMtpProposer)
+            proposer = (MtpProposer if self.model.mtp_shared_kv is None
+                        else SharedKVMtpProposer)
+            self.drafter = proposer(self.vllm_config, self.model)
             self.drafter.mrope_rows = self._mrope_rows
 
     def get_model(self) -> nn.Module:
@@ -953,9 +956,9 @@ class OpenVINOModelRunnerV1:
                 residual.clamp_(min=0)
             if residual.sum() <= 0:
                 residual = p[j]
-            out.append(int(torch.multinomial(residual, 1, generator=generator)))
+            out.append(draw_token(residual, generator))
             return out
-        out.append(int(torch.multinomial(p[-1], 1, generator=generator)))
+        out.append(draw_token(p[-1], generator))
         return out
 
     @staticmethod
@@ -1030,7 +1033,7 @@ class OpenVINOModelRunnerV1:
             if req_id not in self.input_batch.greedy_reqs}
         draft_lists, prob_lists = self.drafter.propose(
             spans, self.input_batch.token_ids_cpu,
-            self.kv_caches[self.num_main_kv_layers],
+            self.kv_caches,
             self.block_size // self._kv_blocks_per_block,
             self.input_batch.sampling_metadata, random_rows,
             self.mtp_index_caches)

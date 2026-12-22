@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
+import json
 import os
 import re
 from pathlib import Path
@@ -154,6 +155,16 @@ def _ir_serving_traits(model_path: str) -> tuple[bool, bool] | None:
         b'ssm' in vid or b'conv' in vid
         for vid in _VARIABLE_ID_RE.findall(data))
     return has_attention, hybrid
+
+
+def _is_gemma4_drafter(model_path: str | None) -> bool:
+    path = Path(model_path or "")
+    try:
+        config = json.loads((path / "config.json").read_text())
+    except OSError:
+        return False
+    return (config.get("model_type") == "gemma4_assistant"
+            and (path / "openvino_model.xml").exists())
 
 
 # Constants for memory and block size configuration
@@ -336,10 +347,15 @@ class OpenVinoPlatform(Platform):
                 f"got method={speculative_config.method!r}.")
         if speculative_config is not None and speculative_config.method == "mtp":
             if not (hybrid_pa and (Path(model_config.model)
-                                   / "openvino_mtp_model.xml").exists()):
+                                   / "openvino_mtp_model.xml").exists()
+                    or _is_gemma4_drafter(speculative_config.model)):
                 raise ValueError(
                     "mtp speculative decoding needs a Hybrid-PA IR that ships "
-                    "openvino_mtp_model.xml (Qwen3.5/3.6/4 exports).")
+                    "openvino_mtp_model.xml (Qwen3.5/3.6/4 exports), or on "
+                    "Gemma-4 the OpenVINO IR of its assistant model as "
+                    "speculative_config.model (optimum-cli export openvino "
+                    "--task text-generation -m google/gemma-4-E2B-it-assistant), "
+                    f"got model={speculative_config.model!r}.")
             # vLLM > 0.35 accepts it for mtp; the drafter samples at the
             # target temperature and would ignore it.
             if getattr(speculative_config, "draft_temperature_scale",

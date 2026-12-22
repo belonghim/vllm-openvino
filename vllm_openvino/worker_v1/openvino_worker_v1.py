@@ -221,9 +221,10 @@ class OpenVINOWorkerV1(WorkerBase):
         self._index_block_bytes = OpenVINOCacheEngine.get_index_cache_block_size(
             self.index_cache_config)
         # The MTP layer's KV cache is one more attention layer on the same
-        # block table, so vLLM budgets its pages with the main layers'.
+        # block table, so vLLM budgets its pages with the main layers'. A
+        # Gemma-4 drafter reads the main layers' cache and adds none.
         self.model_runner.num_main_kv_layers = len(new_key_cache_config)
-        if model.ov_mtp_compiled is not None:
+        if model.ov_mtp_compiled is not None and model.mtp_shared_kv is None:
             # The MTP layer's indexer caches share the block table too; the
             # prefix keeps their input names apart from the main model's.
             self.index_cache_config += [
