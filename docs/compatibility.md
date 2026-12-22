@@ -856,6 +856,32 @@ Greedy output first diverged from the non-speculative run at near-ties
 ("Is"/"is"), as two-token verify steps change the numerics. An image
 request under MTP described the image correctly.
 
+With the 2026-12-17 IR, MTP does not start in 32 GiB at the default
+`--max-num-batched-tokens 2048`: 699 MB are left for the pool and the draft
+state slots take 1 GiB of it. The memory goes to prefill buffers, not
+weights (anonymous GiB, text only):
+
+| | no MTP | k=2 |
+|---|---|---|
+| compiled, before the warmup | 22.5 | 23.0 |
+| main model's 2046-token prefill | +2.9 | +3.7 |
+| MTP layer's prefill of the same chunk | - | +0.9 |
+| baseline | 25.4 | 27.6 |
+
+The buffers follow the chunk size, and smaller chunks cost no speed here
+(vLLM 0.36.0rc1, 8 CPUs, k=2; TTFT of a 2.9k-token uncached prompt; decode
+of two 128-token answers):
+
+| container | `--max-num-batched-tokens` | baseline | KV pool | TTFT | tok/s |
+|---|---|---|---|---|---|
+| 48 GiB | 2048 | 27.6 | 109.8k tokens | 40.9-43.1 s | 12.5-12.9 |
+| 32 GiB | 2048 | 27.6 | does not start | - | - |
+| 32 GiB | 1024 | 26.3 | 6.7k tokens | 40.2-40.3 s | 12.2-12.9 |
+| 32 GiB | 512 | 25.6 | 11.3k tokens | 40.8-41.0 s | 12.6-13.2 |
+
+`--max-num-seqs 4` alone still fails, so the startup warning names the chunk
+size first.
+
 ### Gemma-4
 
 The drafter is a separate 4-layer model (`google/gemma-4-*-it-assistant`)

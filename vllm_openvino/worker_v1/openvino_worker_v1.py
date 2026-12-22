@@ -630,6 +630,11 @@ class OpenVINOWorkerV1(WorkerBase):
             envs.VLLM_OPENVINO_KVCACHE_SPACE > 0
             and pool_bytes >= int(envs.VLLM_OPENVINO_KVCACHE_SPACE * GIB_BYTES))
         remedies = []
+        if not explicit_space:
+            remedies.append(
+                "lower --max-num-batched-tokens (%d; the prefill buffers it "
+                "sizes are part of the runtime baseline)"
+                % self.scheduler_config.max_num_batched_tokens)
         if conv_reservation:
             from vllm_openvino.worker_v1.openvino_model_runner_v1 import (  # noqa: PLC0415
                 num_state_slots)

@@ -88,7 +88,7 @@ With `VLLM_OPENVINO_KVCACHE_SPACE=0` the pool fills the memory ceiling (cgroup l
 | gemma-4-26B-A4B-int4 | 14.25 GiB | 19.79 GiB (17.94 text-only) | 2.72 GiB (vision) |
 | Qwen4-35B-A3B-int4 | 37.63 GiB (20.8 GB mapped n-gram table) | 21.72 GiB | 1.67 GiB (vision) |
 
-gemma-4-26B-A4B with vision needs a 32 GiB container (7.26 GiB pool). With `--language-model-only` it runs in 24 GiB: a 2.36 GiB pool (19.7k tokens) filled completely without OOM, decoding 5-7% slower than at 32 GiB because the mapped weights are squeezed out. Set an explicit `VLLM_OPENVINO_KVCACHE_SPACE` to cap the pool; it is only reduced when it does not fit. For text-only serving of a multimodal checkpoint, `--language-model-only` skips the vision encoder and frees its budget for KV. Hybrid-PA models also reserve conv/SSM state slots per request; on large hybrid models lower `--max-num-seqs` (Qwen3.6-35B-A3B: 64 MiB per slot).
+gemma-4-26B-A4B with vision needs a 32 GiB container (7.26 GiB pool). With `--language-model-only` it runs in 24 GiB: a 2.36 GiB pool (19.7k tokens) filled completely without OOM, decoding 5-7% slower than at 32 GiB because the mapped weights are squeezed out. Set an explicit `VLLM_OPENVINO_KVCACHE_SPACE` to cap the pool; it is only reduced when it does not fit. For text-only serving of a multimodal checkpoint, `--language-model-only` skips the vision encoder and frees its budget for KV. Hybrid-PA models also reserve conv/SSM state slots per request; on large hybrid models lower `--max-num-seqs` (Qwen3.6-35B-A3B: 64 MiB per slot). The baseline includes the buffers of one full prefill chunk, so a smaller `--max-num-batched-tokens` enlarges the pool (Qwen4-35B-A3B with MTP: 2.0 GiB at 512 instead of 2048).
 
 ### CPU placement
 
@@ -132,7 +132,7 @@ The serving path is chosen from the IR. Both need `ScaledDotProductAttention` (o
 - `thinking_token_budget` (needs `--reasoning-parser`)
 - Gemma 3 and Gemma 4, text and image
 - Qwen3.5/3.6 text and image, LFM2.5 (Hybrid-PA)
-- Qwen4-35B-A3B text and image (Hybrid-PA with sparse attention and n-gram embeddings): needs the image's 2027.0 nightly and runs in 32 GiB (22 GiB anon; the 20.8 GB n-gram table stays memory-mapped and only a few rows are read per step). Matched GenAI's answers on 30 long-context retrieval prompts. MTP k=1: single stream 12.4 -> 14.8 tok/s, 4 concurrent 20.6 -> 23.7
+- Qwen4-35B-A3B text and image (Hybrid-PA with sparse attention and n-gram embeddings): needs the image's 2027.0 nightly and runs in 32 GiB (22 GiB anon; the 20.8 GB n-gram table stays memory-mapped and only a few rows are read per step). Matched GenAI's answers on 30 long-context retrieval prompts. MTP k=1: single stream 12.4 -> 14.8 tok/s, 4 concurrent 20.6 -> 23.7. The IR exported from 2026-12-17 on needs 25.4 GiB anon, 27.6 with MTP: to run MTP in 32 GiB add `--max-num-batched-tokens 512`
 - LFM3 (Hybrid-PA): needs OpenVINO 2026.5 or newer (the image pins a 2027.0 nightly). It ships `repetition_penalty: 1.1`, which disables n-gram drafts; send `"repetition_penalty": 1.0` to use them
 - MiniCPM5 (PagedAttention; Llama architecture, no model-specific code): serve with `--reasoning-parser qwen3 --tool-call-parser minicpm5 --enable-auto-tool-choice --default-chat-template-kwargs '{"enable_thinking": true}'`. Without an `enable_thinking` default the model may skip `<think>`, and the `qwen3` parser then returns the whole answer, tool calls included, as reasoning
 - Nemotron-H (Hybrid-PA, Mamba2): export with optimum-intel >= 2.4.0 and without `--trust-remote-code`
