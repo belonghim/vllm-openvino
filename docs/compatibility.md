@@ -914,8 +914,11 @@ top_p=0.95`; 4, 8 and 16 greedy requests at once, 128 tokens), tok/s:
 | 3 | 35.8 | 31.9 | 73 | 126 | 159 | 0.37 |
 | 4 | 34.2 | - | 74 | 111 | 136 | 0.30 |
 
-k=2 suits up to 8 concurrent requests, k=1 costs nothing at 16. With
-numerics that do not depend on how many tokens a step has (`f32` inference,
+k=2 suits up to 8 concurrent requests, k=1 costs nothing at 16. The patched
+CPU plugin changes none of this, unlike on Qwen3.5 (two alternated rounds;
+16 at once: k=0 205-210, k=1 200-204, k=2 179-181).
+
+With numerics that do not depend on how many tokens a step has (`f32` inference,
 `f16` KV cache, dynamic quantization off), k=2 to 4 gave exactly the output of
 k=0: sequential, concurrent, on prefix cache hits, with 256-token prefill
 chunks, on a prompt longer than the 512-token window, and through 19
