@@ -852,6 +852,7 @@ class OpenVINOWorkerV1(WorkerBase):
                     {req_id: list(range(len(features)))} if features else {}),
                 finished_req_ids=finished,
                 free_encoder_mm_hashes=[],
+                num_spec_tokens_to_schedule=runner._num_spec_tokens,
             )
 
         try:

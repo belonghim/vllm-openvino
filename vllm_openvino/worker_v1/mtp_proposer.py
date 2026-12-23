@@ -23,7 +23,6 @@ from vllm_openvino.sampler import draw_token
 class MtpProposer:
 
     def __init__(self, vllm_config: VllmConfig, model) -> None:
-        self.k = vllm_config.speculative_config.num_speculative_tokens
         self.max_model_len = vllm_config.model_config.max_model_len
         self.model = model
         self._max_ctx = np.zeros((), dtype=np.int32)
@@ -41,6 +40,7 @@ class MtpProposer:
 
     def propose(
         self,
+        k: int,
         spans: list[tuple[int, int, int, int, bool, list[int]]],
         token_ids_cpu: np.ndarray,
         kv_caches: list[tuple[ov.Tensor, ov.Tensor]],
@@ -49,7 +49,10 @@ class MtpProposer:
         random_rows: set[int],
         index_caches: list[tuple[str, ov.Tensor]] | None = None,
     ) -> tuple[list[list[int]], list[list[torch.Tensor]]]:
-        """spans: per drafting request (InputBatch row, positions committed
+        """k: drafts per request, 0 to only catch up (vLLM's
+        num_speculative_tokens_per_batch_size varies it by batch size; the
+        MTP cache must not miss positions a later draft reads).
+        spans: per drafting request (InputBatch row, positions committed
         before this step, positions committed in this step, row of its first
         token in the main model's output, whether it emitted a token, block
         ids). Returns the drafts of each span and, for spans whose row is in
@@ -84,6 +87,8 @@ class MtpProposer:
             batch_rows=[spans[i][0] for i in catch_up],
             index_caches=index_caches,
         )
+        if not k:
+            return drafts, draft_probs
 
         # (span, next position, row in the last MTP output) of requests that
         # emitted a token; partial prefill chunks only catch up.
@@ -97,7 +102,7 @@ class MtpProposer:
                 if probs[out_row] is not None:
                     draft_probs[i] = [probs[out_row]]
                 chain.append((i, spans[i][1] + spans[i][2], out_row))
-        for _ in range(self.k - 1):
+        for _ in range(k - 1):
             # The scheduler reserves blocks for k lookahead tokens.
             chain = [(i, pos, row) for i, pos, row in chain
                      if pos < min(len(spans[i][5]) * block_size,
@@ -211,6 +216,7 @@ class SharedKVMtpProposer(MtpProposer):
 
     def propose(
         self,
+        k: int,
         spans: list[tuple[int, int, int, int, bool, list[int]]],
         token_ids_cpu: np.ndarray,
         kv_caches: list[tuple[ov.Tensor, ov.Tensor]],
@@ -225,7 +231,7 @@ class SharedKVMtpProposer(MtpProposer):
         active = [(i, past + num_new)
                   for i, (_, past, num_new, _, emitted, _) in enumerate(spans)
                   if emitted]
-        if not active:
+        if not (k and active):
             return drafts, draft_probs
         request = self.model.mtp_request
         for name, layer in self.model.mtp_shared_kv.items():
@@ -235,7 +241,7 @@ class SharedKVMtpProposer(MtpProposer):
         hidden = self.model.last_hidden_states[  # [tokens, 1, hidden]
             [spans[i][3] + spans[i][2] - 1 for i, _ in active]
         ].reshape(len(active), -1)
-        for step in range(self.k):
+        for step in range(k):
             logits, hidden = self._infer_shared(
                 hidden, self._embed(tokens), [pos for _, pos in active],
                 [spans[i][5][:-(-pos // block_size)] for i, pos in active])

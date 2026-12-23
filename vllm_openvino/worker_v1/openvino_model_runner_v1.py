@@ -1009,7 +1009,8 @@ class OpenVINOModelRunnerV1:
         for i in rows[MAX_DRAFTING_REQS:]:
             drafts[i] = []
 
-    def _propose_mtp_drafts(self, step_spans: list) -> None:
+    def _propose_mtp_drafts(self, scheduler_output: SchedulerOutput,
+                            step_spans: list) -> None:
         """MTP drafts for requests that can take drafts. Their MTP cache
         catches up on every step, prefill chunks included; other requests
         never use it."""
@@ -1032,6 +1033,7 @@ class OpenVINOModelRunnerV1:
             self.input_batch.req_id_to_index[req_id] for req_id in drafting
             if req_id not in self.input_batch.greedy_reqs}
         draft_lists, prob_lists = self.drafter.propose(
+            scheduler_output.num_spec_tokens_to_schedule,
             spans, self.input_batch.token_ids_cpu,
             self.kv_caches,
             self.block_size // self._kv_blocks_per_block,
@@ -1128,7 +1130,7 @@ class OpenVINOModelRunnerV1:
 
         draft_start = time.perf_counter()
         if self._use_mtp:
-            self._propose_mtp_drafts(step_spans)
+            self._propose_mtp_drafts(scheduler_output, step_spans)
         elif self.drafter is not None:
             self._propose_draft_token_ids(scheduler_output, sampled_tokens)
 
