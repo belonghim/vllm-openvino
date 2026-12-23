@@ -5,7 +5,7 @@ ENV VIRTUAL_ENV=/opt/vllm-env
 RUN python3 -m venv $VIRTUAL_ENV
 ENV PATH="$VIRTUAL_ENV/bin:$PATH"
 # Pre-release check: --build-arg VLLM_SPEC=<wheel URL linked from wheels.vllm.ai/<commit>/vllm/>
-ARG VLLM_SPEC="vllm==0.35.0"
+ARG VLLM_SPEC="vllm==0.36.0"
 # A pinned OpenVINO nightly; try a newer one with --build-arg OPENVINO_SPEC=openvino==<version>
 ARG OPENVINO_SPEC="openvino==2027.0.0.dev20261222"
 RUN pip install -U pip setuptools wheel && \

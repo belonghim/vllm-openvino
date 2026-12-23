@@ -159,7 +159,7 @@ Rules:
   measured on one model still needs the full smoke test.
 
 Published tags: the stock nightly image is
-`quay.io/joopark/vllm-openvino:<vllm>-ov<nightly date>` (`0.35.0-ov20261222`)
+`quay.io/joopark/vllm-openvino:<vllm>-ov<nightly date>` (`0.36.0-ov20261222`)
 and the patched one adds `-patched`; `:patched` moves to the newest patched
 image. The image labels `openvino.cpu-plugin.commit` and
 `openvino.cpu-plugin.patches` name the commit and the PR heads. `:latest`
@@ -225,15 +225,12 @@ podman push $R:<vllm>-ov<date>-patched && podman push $R:patched
    and `--update-baseline` here adds to the baseline instead of replacing
    it). Judge it by the hashes: its tok/s follows how much of the 40 GB of
    weights and n-gram table is already in the page cache (the entry was
-   recorded cold on a loaded host, 7.5 tok/s against 13 warm). From vLLM
-   0.36 the IR needs `--tokenizer-mode=hf` (`compatibility.md`, Qwen4); add it
-   to the README and this command, and move the baseline entry to the new
-   label. The current IR (re-exported 2026-12-17, `qwen4_moe`) does not start
-   on vLLM 0.35.0, so this run waits for that bump, and the baseline entry
-   (old IR) is replaced then. vLLM main also needs #57294's AMX check lifted
-   (`compatibility.md`, Upstream vLLM Compatibility):
+   recorded cold on a loaded host, 7.5 tok/s against 13 warm). The IR needs
+   `--tokenizer-mode=hf` (`compatibility.md`, Qwen4). vLLM main also needs
+   #57294's AMX check lifted (`compatibility.md`, Upstream vLLM
+   Compatibility):
 
    ```bash
-   SMOKE_MEMORY=32g SMOKE_MODELS="Qwen4-35B-A3B-int4-ov --language-model-only" \
+   SMOKE_MEMORY=32g SMOKE_MODELS="Qwen4-35B-A3B-int4-ov --language-model-only --tokenizer-mode=hf" \
      IMAGE=<image> ./scripts/smoke-test.sh
    ```

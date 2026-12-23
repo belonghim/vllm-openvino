@@ -823,7 +823,7 @@ class OpenVINOWorkerV1(WorkerBase):
         params = SamplingParams(temperature=0.0, max_tokens=2)
         num_warmup_blocks = math.ceil((num_prefill + 1) / runner.block_size)
         blocks = list(range(num_warmup_blocks))
-        # vLLM after 0.35.0 (#75084) sends new requests' blocks as int32
+        # vLLM main (#75084, not in 0.36) sends new requests' blocks as int32
         # arrays in `packed_block_ids`; `block_ids` became a read-only view.
         if "packed_block_ids" in NewRequestData.__dataclass_fields__:
             block_kwargs = {"packed_block_ids": (array("i", blocks), )}

@@ -2,7 +2,7 @@
 
 ## Requirements
 
-- vLLM `0.35.0`
+- vLLM `0.36.0`
 - OpenVINO `>= 2026.4.1`; the image pins nightly `2027.0.0.dev20261222`
   (`0dda0d103e0`, see OpenVINO Upgrades in `upgrade-checklist.md`). Every
   smoke-test output and logprobs hash has stayed the same from `2026.5.0`
@@ -329,8 +329,7 @@ at startup; vLLM's temporary adapter, which rewrites it to `qwen4_exp`, is
 in `v0.36.0rc0` and on main. On main `4dbe93475` with `--tokenizer-mode=hf`
 and #57294's check lifted, the text smoke test passed on `dev20261216` and
 `dev20261218` with the same (new) hashes, and on `dev20261216` a greedy
-image request described the image correctly. Qwen4 therefore has no
-smoke-test run on 0.35.0 images until the vLLM 0.36 bump.
+image request described the image correctly.
 
 Measured on the int4 IR (8 CPUs, 64 GiB, OpenVINO `2027.0.0.dev20261208`):
 - Greedy output matched GenAI's continuous-batching `VLMPipeline` for 64

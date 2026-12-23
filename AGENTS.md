@@ -8,7 +8,7 @@
 
 **성능 목표**: 같은 IR·같은 CPU에서 GenAI와 동급 이상이다. 추론 시간은 OpenVINO `infer` 안에 있으므로, 같은 OpenVINO 위에서는 동급이 한계이고 우위는 CPU 플러그인 패치에서 나온다(`scripts/genai-compare.sh`, `scripts/build-cpu-plugin.sh`).
 
-- **vLLM 버전**: 0.35.0
+- **vLLM 버전**: 0.36.0
 - **OpenVINO 버전**: >= 2026.4.1 (이미지는 nightly `2027.0.0.dev20261222` 고정)
   - 이미지는 정식 릴리스 대신 OpenVINO nightly를 따라간다. 새 모델 export에 필요한 변환 패스가 릴리스보다 몇 달 먼저 들어오기 때문이다. 다만 항상 빌드 하나를 정확히 고정하고(`Containerfile`의 `OPENVINO_SPEC`), smoke-test를 통과시킨 뒤에만 올린다. 최신 nightly를 그대로 받으면 커밋 없이 OpenVINO가 바뀌어 `OUTPUT CHANGED`가 플러그인 탓인지 OpenVINO 탓인지 가를 수 없다. 절차는 `docs/upgrade-checklist.md`의 OpenVINO Upgrades를 따른다.
 - **플러그인 등록**: `pyproject.toml`의 `[project.entry-points."vllm.platform_plugins"]`
@@ -58,7 +58,7 @@
 - 코드를 수정하면 먼저 `python3 -m py_compile`을 실행한다.
 - 런타임 변경은 빌드 없이 podman 소스 마운트로 검증한다. `pyproject.toml`이나 `Containerfile`을 바꾸면 `podman build`까지 돌린다.
 - `scripts/smoke-test.sh`가 회귀 판정의 기준이다. greedy 출력이나 logprobs 해시가 바뀌면(`OUTPUT CHANGED`, `LOGPROBS CHANGED`) OpenVINO·vLLM·IR이나 의도한 정밀도 기본값(예: dynamic quantization group)을 바꾼 경우가 아닌 한 정확도 회귀로 본다 — 이 백엔드의 회귀는 HTTP 200과 정상 속도를 유지한 채 토큰만 틀리게 나오기 때문이다. 모델 없이 검증되는 러너 로직은 `scripts/check-logic.py`에 둔다.
-- smoke-test는 변경이 닿는 범위만큼만 돌린다(아래 회귀 테스트 범위). Qwen4-35B-A3B는 16 GiB에 들어가지 않아 기본 실행에 없고 `SMOKE_MEMORY=32g SMOKE_MODELS="Qwen4-35B-A3B-int4-ov --language-model-only"`로 따로 돌린다.
+- smoke-test는 변경이 닿는 범위만큼만 돌린다(아래 회귀 테스트 범위). Qwen4-35B-A3B는 16 GiB에 들어가지 않아 기본 실행에 없고 `SMOKE_MEMORY=32g SMOKE_MODELS="Qwen4-35B-A3B-int4-ov --language-model-only --tokenizer-mode=hf"`로 따로 돌린다.
 - 단일·연속·동시 요청을 실제 API로 확인한다. 요청은 `localhost`가 아니라 `127.0.0.1`로 보낸다(IPv6로 풀리면 연결이 끊긴다).
 - 성능 비교는 `--cpus=8 --memory=16g`로 CPU 수와 메모리를 고정한다. 호스트 부하가 처리량을 움직이므로, 회귀 판정은 같은 호스트에서 직전 커밋과 번갈아 측정해 비교한다.
 - upstream의 깨지는 변경은 릴리스 전에 잡는다. 관련 PR이 머지되면 `--build-arg VLLM_SPEC=<per-commit 휠>`로 이미지를 빌드해 smoke-test를 돌린다(`docs/upgrade-checklist.md`).

@@ -356,10 +356,8 @@ class OpenVinoPlatform(Platform):
                     "speculative_config.model (optimum-cli export openvino "
                     "--task text-generation -m google/gemma-4-E2B-it-assistant), "
                     f"got model={speculative_config.model!r}.")
-            # vLLM > 0.35 accepts it for mtp; the drafter samples at the
-            # target temperature and would ignore it.
-            if getattr(speculative_config, "draft_temperature_scale",
-                       None) is not None:
+            # The drafter samples at the target temperature and would ignore it.
+            if speculative_config.draft_temperature_scale is not None:
                 raise ValueError(
                     "OpenVINO does not support draft_temperature_scale; MTP "
                     "drafts for sampled requests use the target temperature.")
