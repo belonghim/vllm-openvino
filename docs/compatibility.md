@@ -3,14 +3,15 @@
 ## Requirements
 
 - vLLM `0.35.0`
-- OpenVINO `>= 2026.4.1`; the image pins nightly `2027.0.0.dev20261218`
-  (`13e939733fb`, see OpenVINO Upgrades in `upgrade-checklist.md`). Every
+- OpenVINO `>= 2026.4.1`; the image pins nightly `2027.0.0.dev20261222`
+  (`0dda0d103e0`, see OpenVINO Upgrades in `upgrade-checklist.md`). Every
   smoke-test output and logprobs hash has stayed the same from `2026.5.0`
   through it, on the stock wheel, the unpatched control build and the
   patched CPU plugin (every patch applies unchanged); the current Qwen4 IR
-  gave the same hashes on `dev20261216` and `dev20261218`, stock and
-  patched. Against `dev20261216`, alternated, the plugin stayed within 5% of
-  GenAI on Qwen3-1.7B and LFM2.5-8B-A1B decode and 8-concurrent throughput.
+  gives the same hashes on the stock, control and patched builds (vLLM
+  0.36.0rc1). On `dev20261222` (loaded host, one run) decode and 8-concurrent
+  throughput were within 5% of GenAI on Qwen3-1.7B, Qwen3.5-0.8B and
+  LFM2.5-8B-A1B, except LFM2.5 decode (24.8 against 26.3 tok/s).
   `dev20261210` brought the native GroupedMatMul (#39241) that LFM2.5 and
   Qwen4 run on. 2026.5 is the oldest release with the MoE prefill fix
   (#39086) that reads IRs exported with 2026.5 (LFM3)
@@ -359,8 +360,8 @@ Measured on the int4 IR (8 CPUs, 64 GiB, OpenVINO `2027.0.0.dev20261208`):
   0.36.0rc1, 8 CPUs, 32 GiB, text only, two alternated rounds) it raised the
   pool from 20.7k to 24.8k tokens, cut the TTFT of a 1.3k-token prompt whose
   rows were not cached from 8.0-14.1 s (median 10.1) to 7.5-9.3 (8.5), and
-  left the output unchanged. It is not in `PATCHES`: see Patched CPU Plugin
-  in `upgrade-checklist.md`.
+  left the output unchanged. It is not in `PATCHES`, because it breaks models
+  with tied embeddings: see Patched CPU Plugin in `upgrade-checklist.md`.
 - Cold prefill 86 tok/s (3.8k tokens), decode 12.4 tok/s single and 12.8 at
   3.8k context, against GenAI's 78 and 13. MTP: see MTP Speculative Decoding.
 - The model mixes Japanese and Chinese into Korean answers; GenAI gives the
@@ -1044,7 +1045,7 @@ decode. Where the time goes, so tuning effort is not spent in the wrong place:
   are 68% of the step. A step runs 8 experts x 3 matmuls x 40 layers per row,
   each a GEMV over 0.5 MB of `u4` weights that the plugin splits over all
   threads, one GEMV after another: 8 threads run them only 2.8x faster than
-  one (182 against 504 ms). Giving each thread whole GEMVs
+  one (182 against 504 ms). Running several GEMVs at once
   (openvinotoolkit/openvino#40985, open, ours, in `PATCHES`) took the
   experts to 145-149 ms. On the `dev20261210` pin, against the same patched
   build without it, Qwen4 8-concurrent decode went from 27.6-34.2 to
@@ -1058,6 +1059,12 @@ decode. Where the time goes, so tuning effort is not spent in the wrong place:
   and the uneven-routing MoE cases run GEMVs and GEMMs in the same call.
   Seeded `n > 1` requests are not a reproducible check on MoE models (Known
   Limitations).
+  With the 2026-12-17 IR on `dev20261222` (vLLM 0.36.0rc1, loaded host,
+  alternated) the gain is smaller: 20.6-21.6 -> 23.4-23.6 tok/s at 8
+  requests, 26.4-27.3 -> 29.6-30.4 at 16. The pinned head (`ee7bb687`) fixes
+  a crash in builds without `TBB_ADAPTIVE` and is as fast. Keeping each GEMV
+  on one thread lost 5% at 8 requests and 8% at 16 on the loaded host, though
+  a single layer timed alone showed no difference.
   What is left of the 8-concurrent expert time is per-row arithmetic, not
   bandwidth, and little of it is avoidable. 8 concurrent essay prompts
   (62 steps x 40 layers) picked 38.8 distinct experts per layer for 64

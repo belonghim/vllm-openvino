@@ -18,7 +18,7 @@ PATCHES=(
   "40818 b1e0d29cfbeaa7f0b27c8a2475d823874c200d67"  # PagedGatedDeltaNet: q/k once per token
   "40823 0dfd2a4328b964210604a9692d693f8ac28f8989"  # PagedCausalConv1D: taps from input rows
   "40984 4dd8cec6a124d7e5914042c58e3e70c983e8d2c3"  # PagedSparseAttention: items interleaved over threads
-  "40985 e58b23978b89f597f09360dfbcece966ff347abb"  # GatherMatmul: per-row GEMVs in parallel
+  "40985 ee7bb68768940da48021958bf511dc87d6c76ba7"  # GatherMatmul: per-row GEMVs in parallel
 )
 # PRs to openvinotoolkit/oneDNN, against the branch the plugin's submodule follows.
 ONEDNN_BRANCH=v3.13_for_ie_master

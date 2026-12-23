@@ -150,13 +150,16 @@ Rules:
 - The plugin is tied to the commit of the wheel's `libopenvino.so`. After an
   `OPENVINO_SPEC` bump rebuild both variants and repeat the two smoke tests;
   a PR that no longer applies has to be rebased upstream first.
-- Add openvinotoolkit/openvino#41341 (Qwen4's n-gram table: less anonymous
-  memory, faster uncached prefill; numbers under Qwen4 in `compatibility.md`)
-  at the next `OPENVINO_SPEC` bump if it is still open. It is based on #41246,
-  which `dev20261218` does not contain, so it does not apply to that commit.
+- Leave out openvinotoolkit/openvino#41341 (Qwen4's n-gram table: less
+  anonymous memory, faster uncached prefill; numbers under Qwen4 in
+  `compatibility.md`) until it compiles models whose embedding and lm_head
+  share one compressed weight. At `91fa182e` (and `c069e647`) Qwen3-1.7B,
+  LFM3-1.7B, Qwen2.5-Coder-0.5B and LFM2.5-8B-A1B stop at startup with
+  `Arguments do not have the same element type (... f32, ... f16)`. A patch
+  measured on one model still needs the full smoke test.
 
 Published tags: the stock nightly image is
-`quay.io/joopark/vllm-openvino:<vllm>-ov<nightly date>` (`0.35.0-ov20261218`)
+`quay.io/joopark/vllm-openvino:<vllm>-ov<nightly date>` (`0.35.0-ov20261222`)
 and the patched one adds `-patched`; `:patched` moves to the newest patched
 image. The image labels `openvino.cpu-plugin.commit` and
 `openvino.cpu-plugin.patches` name the commit and the PR heads. `:latest`
