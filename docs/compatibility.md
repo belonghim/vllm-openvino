@@ -9,9 +9,10 @@
   through it, on the stock wheel, the unpatched control build and the
   patched CPU plugin (every patch applies unchanged); the current Qwen4 IR
   gives the same hashes on the stock, control and patched builds (vLLM
-  0.36.0rc1). On `dev20261222` (loaded host, one run) decode and 8-concurrent
-  throughput were within 5% of GenAI on Qwen3-1.7B, Qwen3.5-0.8B and
-  LFM2.5-8B-A1B, except LFM2.5 decode (24.8 against 26.3 tok/s).
+  0.36.0rc1). On `dev20261222` (loaded host) decode and 8-concurrent throughput
+  were within 5% of GenAI on Qwen3-1.7B, Qwen3.5-0.8B (one run) and
+  LFM2.5-8B-A1B (four alternated runs: decode 26.6 against 27.2 tok/s, 8
+  concurrent 75.3 against 78.2).
   `dev20261210` brought the native GroupedMatMul (#39241) that LFM2.5 and
   Qwen4 run on. 2026.5 is the oldest release with the MoE prefill fix
   (#39086) that reads IRs exported with 2026.5 (LFM3)
