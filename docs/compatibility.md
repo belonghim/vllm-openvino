@@ -837,6 +837,28 @@ On the stock plugin k=1 stays the choice. On the patched one k=2 is 5-9%
 faster than k=1 for one request and 4% at four, and 5-7% slower at eight;
 k=3 adds nothing over k=2 alone and loses with concurrency.
 
+`num_speculative_tokens_per_batch_size` in the speculative config picks k by
+the number of scheduled requests; the scheduler sends it with every step
+(`num_spec_tokens_to_schedule`) and both drafters follow it. At k=0 the
+Qwen3.5/3.6/4 MTP layer still catches up, since a later draft reads those
+positions: requests drafting again after a phase with 12 in flight accepted
+0.75 / 0.56 / 0.67 of their drafts against 0.69 / 0.56 / 0.61 alone. The
+Gemma-4 drafter has no cache and is skipped. Patched plugin, `dev20261222`,
+greedy, 128 tokens, English/code chat prompts, two alternated rounds, tok/s:
+
+| | 1 | 4 | 8 | 16 |
+|---|---|---|---|---|
+| gemma-4-E2B, no speculation | 20.5-20.8 | 75-76 | 139-141 | 249 |
+| gemma-4-E2B, k=2 | 35.6-35.7 | 102-104 | 164 | 207-211 |
+| gemma-4-E2B, k=2 to 8 requests, then 0 | 35.8-36.0 | 105-106 | 157-165 | 238-246 |
+| Qwen3.5-2B, no speculation | 23.2-24.1 | 85 | 149 | 251 |
+| Qwen3.5-2B, k=2 | 36.7-37.9 | 94-109 | 157-167 | 193-194 |
+| Qwen3.5-2B, k=2 to 4, 1 to 8, then 0 | 37.4-38.0 | 103-105 | 164-173 | 223-231 |
+
+The rest of the gap to no speculation at 16 is the catch-up on Qwen3.5.
+On Qwen4 (vLLM 0.36.0rc1, one run) k=2 still beat no drafts at 4 requests
+(17.3 against 15.5 tok/s) and tied at 8, so keep it on there.
+
 Qwen4-35B-A3B's MTP head differs in three ways, all following GenAI. It
 reads the 8192-wide hyper-connection streams before the final mixer instead
 of the lm_head input; the main model names that node in its
@@ -1203,7 +1225,7 @@ decode. Where the time goes, so tuning effort is not spent in the wrong place:
   26.2, 185 before it). Dynamic quantization group 64 would add 13-25% to
   this prefill, but it costs 2.5% of single-stream decode (26.5 -> 25.9 tok/s;
   group `0` 25.7), as it costs dense models about 1% (Qwen3-1.7B 24.5 ->
-  24.2), so Hybrid-PA keeps 32. The cost is the lm_head: oneDNN's dynamic
+  24.2). The cost is the lm_head: oneDNN's dynamic
   quantization kernel prefetches the weights one `rd_block` ahead, and
   `rd_block` is the group, so 64 doubles the distance. A one-row u4
   FullyConnected of 128000 x 2048 took 3.7 ms at 32 and 4.5 ms at 64 (8 CPUs);
@@ -1241,7 +1263,7 @@ decode. Where the time goes, so tuning effort is not spent in the wrong place:
 - **Dynamic activation quantization** is the one prefill lever found.
   `VLLM_OPENVINO_DYNAMIC_QUANTIZATION_GROUP_SIZE` (unset = the IR's
   `runtime_options` group if it names one, else OpenVINO's 32; the plugin
-  then sets 64 on dense models), and it helps dense models only. 192 teacher-forced positions per model
+  then sets 64 except on MoE models). 192 teacher-forced positions per model
   (48 cuts of up to 3.6k tokens in English prose, Python and Korean), top-20
   KL against `0` (unquantized activations); 95% paired-bootstrap interval of
   the excess over 32. Runs are deterministic (a repeated run gave KL 0).
@@ -1267,8 +1289,8 @@ decode. Where the time goes, so tuning effort is not spent in the wrong place:
 
   (The last three in 16 GiB / 32 GiB containers with `--language-model-only`.)
   On the dense model 64/128 give +25-40% prefill over 32 at a measurable but
-  small cost, below the `u8` KV cache's 0.007 nats. Hybrid-PA prefill barely
-  moves (the matmuls are not its bottleneck), and 128 adds a heavy tail on
+  small cost, below the `u8` KV cache's 0.007 nats. Qwen3.5 prefill barely
+  moves on the stock plugin (the matmuls are not its bottleneck), and 128 adds a heavy tail on
   LFM2.5-8B-A1B (max 2.3 nats, Korean mean 0.10) for 2-4% more prefill.
   The cost of 32 itself is per model, not per architecture: 0.007-0.010
   nats on Qwen3.6-35B-A3B and gemma-4-E2B, 0.032 on LFM2.5-8B-A1B, and 0.238
@@ -1284,7 +1306,8 @@ decode. Where the time goes, so tuning effort is not spent in the wrong place:
   oneDNN prefetch distance on the lm_head that openvinotoolkit/oneDNN#354
   fixes (Performance Profile, LFM short-conv).
   The plugin sets 64 when the variable is unset on PA models without a
-  router `TopK` (dense), and leaves OpenVINO's 32 on Hybrid-PA and MoE.
+  router `TopK` (dense) and, for the reasons below, on Hybrid-PA models
+  without one, and leaves OpenVINO's 32 on MoE.
   A group in the IR's `runtime_options` wins over both. Keep it within the
   weight compression group: gemma-4-12B-it (int4, weight group 64, 3.2k-token
   prefill, 8 CPUs) ran 96 / 115 / 76 tok/s at 32 / 64 / 128, whether 128
@@ -1307,6 +1330,28 @@ decode. Where the time goes, so tuning effort is not spent in the wrong place:
 
   Phi-3.5-mini's worst cut grows from 0.061 to 0.251 nats; elsewhere the
   maximum stays within 0.02 of 32's.
+
+  Hybrid-PA gains as much once the GatedDeltaNet and conv kernels are out of
+  the way. Group 32 -> 64 on `dev20261222`, means of three alternated rounds
+  of `genai-bench.py` on a loaded host (tok/s; TTFT in ms):
+
+  | | prefill | decode | c8 | repeated-context TTFT |
+  |---|---|---|---|---|
+  | Qwen3.5-0.8B, patched | 1231 -> 1359 | 47.1 -> 47.6 | 265 -> 276 | 213 -> 176 |
+  | Qwen3.5-2B, patched | 642 -> 749 | 24.0 -> 23.7 | 143 -> 152 | 379 -> 328 |
+  | LFM3-1.7B, patched | 695 -> 817 | 26.9 -> 26.8 | 191 -> 193 | 182 -> 164 |
+  | Qwen3.5-0.8B, stock | 305 -> 297 | 41.7 -> 41.8 | 158 -> 157 | 774 -> 739 |
+  | Qwen3.5-2B, stock | 248 -> 268 | 22.3 -> 21.9 | 110 -> 112 | 913 -> 876 |
+  | LFM3-1.7B, stock | 699 -> 831 | 26.7 -> 25.5 | 189 -> 189 | 181 -> 158 |
+
+  On the stock plugin LFM3 pays 3-4% of single-stream decode (the lm_head
+  prefetch) until openvinotoolkit/oneDNN#354 is in the nightly, which only
+  prompts more than about 8 times as long as the answer win back; set the
+  variable to 32 there for decode-heavy use. Teacher-forced as above with 96
+  cuts and no prefix cache, KL against `0` at 32 / 64: Qwen3.5-2B 0.0012 /
+  0.0019 (excess +0.0007 [0.0003, 0.0012], top-1 92 / 93), LFM3-1.7B 0.0029 /
+  0.0043 (+0.0013 [0.0003, 0.0025], 93 / 90); the text's next token was the
+  top-1 on 56 / 56 / 55 and 47 / 48 / 46 cuts at `0` / 32 / 64.
 - **MoE expert matmuls run without that quantization.** On LFM2.5-8B-A1B
   `GatherMatmulCompressed` is 67% of a 1904-token prefill (2.18 of 3.27 s)
   and 83% of a 16-concurrent decode step (110 of 133 ms). 92% of the prefill

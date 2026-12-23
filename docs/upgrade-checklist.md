@@ -115,11 +115,8 @@ with; raise it only when the code needs a newer OpenVINO.
 
 Once a pinned nightly contains openvinotoolkit/oneDNN#354 (OpenVINO's
 `thirdparty/onednn` submodule bumped past it), dynamic quantization group 64
-no longer costs single-stream decode. Then extend the loader's group-64
-default from dense models to Hybrid-PA models without a router `TopK`
-(LFM3-1.7B: +13-25% prefill, KL excess over 32 +0.0016 nats; Qwen3.5 gains
-1-4%), and update the baseline after reading the changed outputs. Until then
-the stock image would pay 2.5% of LFM3 decode for it.
+no longer costs single-stream decode (LFM3-1.7B pays 3-4% on the stock image).
+Re-measure it there and drop the caveat from the README.
 
 ## Patched CPU Plugin
 

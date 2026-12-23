@@ -20,22 +20,22 @@
     "total_ms": 48320,
     "total_tokens": 1280,
     "avg_tps": 26.49,
-    "output_sha": "6ebe1722f5060176",
-    "logprobs_sha": "5f6af10394dccc3f"
+    "output_sha": "758b157b459cd135",
+    "logprobs_sha": "87d3b5e497411d51"
   },
   "Qwen3.5-0.8B-int4-ov": {
     "total_ms": 21923,
     "total_tokens": 912,
     "avg_tps": 41.6,
-    "output_sha": "2a1221eecc4decbf",
-    "logprobs_sha": "bdda0f3a4f56c9e0"
+    "output_sha": "cd51694aa21133b9",
+    "logprobs_sha": "3d48258e9e0db72b"
   },
   "Qwen3.5-0.8B-int4-ov (--no-enable-prefix-caching --speculative-config={\"method\":\"mtp\",\"num_speculative_tokens\":2})": {
     "total_ms": 18691,
     "total_tokens": 974,
     "avg_tps": 52.11,
-    "output_sha": "d552c058b4ac519a",
-    "logprobs_sha": "cd59c6f6f9187679"
+    "output_sha": "4d8d9d4f4b5fc0c2",
+    "logprobs_sha": "68843349fc7935f5"
   },
   "Qwen2.5-Coder-0.5B-Instruct-int4-ov": {
     "total_ms": 13498,

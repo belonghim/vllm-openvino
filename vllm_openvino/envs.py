@@ -117,7 +117,8 @@ environment_variables: dict[str, Callable[[], Any]] = {
     lambda: _env_tristate("VLLM_OPENVINO_ENABLE_CPU_PINNING"),
 
     # CPU-only: group size of the dynamic int8 quantization of activations in
-    # compressed-weight matmuls. Unset = OpenVINO default (32); 0 disables it.
+    # compressed-weight matmuls. Unset = 64, OpenVINO's 32 on MoE
+    # (model_loader/openvino.py); 0 disables it.
     # Larger groups raise prefill speed (compute bound) at a small, hard to
     # measure accuracy cost; decode (bandwidth bound) is unaffected.
     "VLLM_OPENVINO_DYNAMIC_QUANTIZATION_GROUP_SIZE":
