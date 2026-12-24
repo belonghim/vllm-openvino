@@ -1070,7 +1070,7 @@ decode. Where the time goes, so tuning effort is not spent in the wrong place:
   each a GEMV over 0.5 MB of `u4` weights that the plugin splits over all
   threads, one GEMV after another: 8 threads run them only 2.8x faster than
   one (182 against 504 ms). Running several GEMVs at once
-  (openvinotoolkit/openvino#40985, open, ours, in `PATCHES`) took the
+  (openvinotoolkit/openvino#40985, merged, ours, in `PATCHES` until the nightly has it) took the
   experts to 145-149 ms. On the `dev20261210` pin, against the same patched
   build without it, Qwen4 8-concurrent decode went from 27.6-34.2 to
   32.4-38.4 tok/s (two alternations); the full smoke test and Qwen4 kept
@@ -1373,10 +1373,23 @@ decode. Where the time goes, so tuning effort is not spent in the wrong place:
   | Qwen3.6-35B-A3B | 20.5 -> 18.6-19.7 s | 17.1-17.4 -> 16.0-16.1 s | 0.0068 -> 0.0062 | -0.0006 [-0.0021, 0.0007] |
   | gemma-4-26B-A4B | 19.9-20.1 -> 16.3-16.6 s | 18.3-18.7 -> 15.5-15.6 s | 0.255 -> 0.440 | +0.185 [0.017, 0.423] |
 
-  Single-stream decode is unchanged. It is a trade, not removed waste: the
-  output changes, and gemma-4-26B-A4B, already the model the dense
-  quantization costs most, loses more. openvinotoolkit/openvino#40837 asks whether the `u3`
-  restriction is intended.
+  Single-stream decode is unchanged. The gain remains on top of #40985:
+  the same change over the patched plugin (alternated servers, four rounds on
+  LFM2.5, three on Qwen4 with vLLM 0.36.0rc1; tok/s; KL over 144 positions):
+
+  | | prefill | 4 concurrent | 16 (LFM2.5) / 8 (Qwen4) | KL | excess |
+  |---|---|---|---|---|---|
+  | LFM2.5-8B-A1B | 535 -> 624 | 55.7 -> 60.0 | 132 -> 147 | 0.0262 -> 0.0340 | +0.0078 [0.0005, 0.0161] |
+  | Qwen4-35B-A3B | 1549 -> 1630 | 22.5 -> 23.8 | 33.4 -> 35.3 | 0.0302 -> 0.0229 | -0.0072 [-0.0208, 0.0026] |
+
+  Group 64 instead of 32 changes nothing on LFM2.5 (0.0334). Its excess is
+  zero in the first table and in a 6144-position run by another user on
+  AVX2-VNNI (0.0365 -> 0.0372, in openvinotoolkit/openvino#40837), where
+  single-stream decode also went 16 -> 24 tok/s. It is a trade, not removed
+  waste: the output changes, and gemma-4-26B-A4B, already the model the dense
+  quantization costs most, loses more. #40837 asks whether the `u3`
+  restriction is intended; the change is not in `PATCHES`, which takes only
+  open upstream PRs.
 - **Other CPU compile properties** (Qwen3-1.7B, concurrency 1/8) are best at
   OpenVINO's defaults: `INFERENCE_PRECISION` (already bf16), `ENABLE_CPU_PINNING`
   (already on). `ENABLE_HYPER_THREADING=false` cost 13% at concurrency 8 and
