@@ -1386,10 +1386,16 @@ decode. Where the time goes, so tuning effort is not spent in the wrong place:
   zero in the first table and in a 6144-position run by another user on
   AVX2-VNNI (0.0365 -> 0.0372, in openvinotoolkit/openvino#40837), where
   single-stream decode also went 16 -> 24 tok/s. It is a trade, not removed
-  waste: the output changes, and gemma-4-26B-A4B, already the model the dense
-  quantization costs most, loses more. #40837 asks whether the `u3`
-  restriction is intended; the change is not in `PATCHES`, which takes only
-  open upstream PRs.
+  waste: the output changes, most on gemma-4-26B-A4B. Its answers do not get
+  worse: on the first 300 GSM8K test questions (greedy chat, 768 tokens, 8
+  concurrent, 32 GiB) it solved 289 with quantization off, 288 with the
+  dense layers at the IR's group 64 and 289 with the experts too (one run
+  each). Against quantization off, the expert run lost one question and won
+  one, although only 77 answers were identical (85 with dense only).
+  Throughput went 32.3 -> 36.2 tok/s. Why this model's KL is so much larger
+  is not known. #40837 asks whether the `u3` restriction is intended;
+  `GroupedMatMul` already quantizes `u4`/`u8`. The change is not in
+  `PATCHES`, which takes only open upstream PRs.
 - **Other CPU compile properties** (Qwen3-1.7B, concurrency 1/8) are best at
   OpenVINO's defaults: `INFERENCE_PRECISION` (already bf16), `ENABLE_CPU_PINNING`
   (already on). `ENABLE_HYPER_THREADING=false` cost 13% at concurrency 8 and
