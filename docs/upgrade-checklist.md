@@ -147,13 +147,9 @@ Rules:
 - The plugin is tied to the commit of the wheel's `libopenvino.so`. After an
   `OPENVINO_SPEC` bump rebuild both variants and repeat the two smoke tests;
   a PR that no longer applies has to be rebased upstream first.
-- Leave out openvinotoolkit/openvino#41341 (Qwen4's n-gram table: less
-  anonymous memory, faster uncached prefill; numbers under Qwen4 in
-  `compatibility.md`) until it compiles models whose embedding and lm_head
-  share one compressed weight. At `91fa182e` (and `c069e647`) Qwen3-1.7B,
-  LFM3-1.7B, Qwen2.5-Coder-0.5B and LFM2.5-8B-A1B stop at startup with
-  `Arguments do not have the same element type (... f32, ... f16)`. A patch
-  measured on one model still needs the full smoke test.
+- A patch measured on one model still needs the full smoke test: the first
+  heads of openvinotoolkit/openvino#41341, made for Qwen4's n-gram table,
+  stopped four models with tied embeddings at startup (fixed in `e242d3a2`).
 
 Published tags: the stock nightly image is
 `quay.io/joopark/vllm-openvino:<vllm>-ov<nightly date>` (`0.35.0-ov20261222`)

@@ -356,13 +356,14 @@ Measured on the int4 IR (8 CPUs, 64 GiB, OpenVINO `2027.0.0.dev20261208`):
 - The 2026-12-17 IR stores the n-gram table as `i4` (10.2 GB, plus 0.3 GB of
   `f16` scales) instead of 20.8 GB. The CPU plugin expands the scales to 0.64
   GB of anonymous `f32`, and rows not in the page cache are read with the
-  kernel's default readahead. openvinotoolkit/openvino#41341 (open) keeps the
-  scales mapped and prefetches the rows. On the patched plugin (vLLM
-  0.36.0rc1, 8 CPUs, 32 GiB, text only, two alternated rounds) it raised the
-  pool from 20.7k to 24.8k tokens, cut the TTFT of a 1.3k-token prompt whose
-  rows were not cached from 8.0-14.1 s (median 10.1) to 7.5-9.3 (8.5), and
-  left the output unchanged. It is not in `PATCHES`, because it breaks models
-  with tied embeddings: see Patched CPU Plugin in `upgrade-checklist.md`.
+  kernel's default readahead. openvinotoolkit/openvino#41341 (open, in `PATCHES`)
+  keeps the scales mapped and prefetches the rows. At `e242d3a2` on the
+  patched plugin (vLLM 0.36.0rc1, 8 CPUs, 32 GiB, text only, loaded host),
+  without -> with it: anonymous memory 25.4 -> 24.8 GB, KV pool 20.7k ->
+  25.1k tokens, and over 10 prompts of 1.3k tokens with rows not read before
+  (three alternated rounds) median TTFT 7.95-8.53 -> 7.29-7.46 s, slowest
+  8.7-11.7 -> 7.8-8.1 s, major faults per prompt 15-19k -> 6-7k. The output
+  is unchanged. The first prompt after a start takes 26-35 s either way.
 - Cold prefill 86 tok/s (3.8k tokens), decode 12.4 tok/s single and 12.8 at
   3.8k context, against GenAI's 78 and 13. MTP: see MTP Speculative Decoding.
 - The model mixes Japanese and Chinese into Korean answers; GenAI gives the
