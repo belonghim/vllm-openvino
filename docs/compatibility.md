@@ -1392,8 +1392,25 @@ decode. Where the time goes, so tuning effort is not spent in the wrong place:
   dense layers at the IR's group 64 and 289 with the experts too (one run
   each). Against quantization off, the expert run lost one question and won
   one, although only 77 answers were identical (85 with dense only).
-  Throughput went 32.3 -> 36.2 tok/s. Why this model's KL is so much larger
-  is not known. #40837 asks whether the `u3` restriction is intended;
+  Throughput went 32.3 -> 36.2 tok/s. Its large
+  KL is routing amplifying any rounding error on raw text, not something
+  quantization does to it. Full-vocabulary KL in the stateful IR, patched
+  plugin, group 64 (32 on LFM2.5), 1947 positions of README, Python and
+  Korean text without a chat template / 581-685 positions of GSM8K answers in
+  the chat template:
+
+  | | gemma-4-26B-A4B | gemma-4-E2B | LFM2.5-8B-A1B |
+  |---|---|---|---|
+  | bf16 instead of f32, no quantization | 0.419 / 0.0018 | 0.005 / 0.0005 | 0.033 / 0.0042 |
+  | bf16, dense layers quantized, against bf16 | 0.377 / 0.0041 | 0.037 / 0.0038 | 0.083 / 0.0076 |
+  | bf16, experts quantized too, against bf16 | 0.413 / 0.0038 | - | - |
+
+  In f32, quantization costs gemma-4-26B-A4B 0.515 on raw text and 0.044 with
+  the router outputs fixed to the unquantized run's; the first ten layers
+  alone cost 0.458, the last ten 0.021. Activation outliers do not explain it:
+  the relative quantization error (1.1-1.4%) is that of E2B. Judge a precision
+  change on this model with chat-formatted text or answers, not raw text.
+  #40837 asks whether the `u3` restriction is intended;
   `GroupedMatMul` already quantizes `u4`/`u8`. The change is not in
   `PATCHES`, which takes only open upstream PRs.
 - **Other CPU compile properties** (Qwen3-1.7B, concurrency 1/8) are best at
