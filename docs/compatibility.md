@@ -1037,6 +1037,12 @@ decode. Where the time goes, so tuning effort is not spent in the wrong place:
   cache (`ModelRegistry.fill_model_info_cache()`, 1 MB) saves the 5 s
   subprocess that inspects the model class; a volume mounted over `/tmp` hides
   it. `VLLM_OPENVINO_CACHE_DIR` does not shorten the start of small models.
+- **Sampled requests spend 6-16% of the step sampling** at 64 concurrent
+  (temperature, top-k 20, top-p 0.8: 7.2 of 44 ms on Qwen2.5-Coder-0.5B, 11.8
+  of 103 on Qwen3.5-0.8B, 6.7 of 108 on Qwen3-1.7B), mostly `topk` over the
+  vocabulary. Searching only the column blocks with the highest maxima returns
+  the same candidates but saves 0.7 ms of 2.3 (64 x 152k) and 1.5 of 3.6
+  (64 x 248k), about 1.5% of a step, and was not worth the code.
 - **Decode is memory-bandwidth bound** at ~27-32 GB/s for dense and MoE alike
   (weight bytes per token over step time: Qwen3-1.7B 1.18 GB in 36 ms,
   LFM2.5-8B-A1B 1.0 GB in 34 ms, Gemma-4 26B-A4B 2.4 GB in 90 ms), against a
