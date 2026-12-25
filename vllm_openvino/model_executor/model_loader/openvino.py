@@ -197,19 +197,22 @@ def find_llm_matmul(model: ov.Model):
         order = last_node.input_value(1).node.data
         slice_gather_dim = order[slice_gather_dim]
     elif last_node_type == "Multiply":
-        # MatMul -> Divide -> Tanh -> Multiply -> Result
+        # MatMul -> [Multiply ->] Divide -> Tanh -> Multiply -> Result; the
+        # inner Multiply is Muse Glimmer's output_multiplier.
         multiply = last_node
         tanh = multiply.input_value(0).node
         if tanh.get_type_name() == "Tanh":
             divide = tanh.input_value(0).node
             if divide.get_type_name() == "Divide":
                 matmul = divide.input_value(0).node
+                if matmul.get_type_name() == "Multiply":
+                    matmul = matmul.input_value(0).node
     if matmul.get_type_name() != "MatMul":
         raise ValueError(
             f"Could not find MatMul in model output. "
             f"Last node type: '{last_node_type}'. "
             "Supported output patterns: MatMul, Add->MatMul, "
-            "Transpose->MatMul, Multiply->Tanh->Divide->MatMul."
+            "Transpose->MatMul, Multiply->Tanh->Divide->[Multiply->]MatMul."
         )
     return matmul, slice_gather_dim
 
@@ -864,7 +867,15 @@ class OpenVINOCausalLM(nn.Module):
         if pixel_values_np.ndim == expected_rank + 1 and pixel_values_np.shape[0] == 1:
             pixel_values_np = pixel_values_np.squeeze(0)
 
-        if image_pos_np is not None:
+        if any("image_grid_thw" in inp.get_names()
+               for inp in self.ov_vision_emb_compiled.inputs):
+            # Muse Glimmer: one IR runs the whole vision tower on the grid.
+            self.vision_emb_request.infer({
+                "pixel_values": pixel_values_np,
+                "image_grid_thw": self._as_numpy_no_copy(
+                    image_grid_thw).reshape(-1, 3),
+            }, share_outputs=True)
+        elif image_pos_np is not None:
             self.vision_emb_request.infer([pixel_values_np, image_pos_np],
                                          share_outputs=True)
         else:

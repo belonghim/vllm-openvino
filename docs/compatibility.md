@@ -538,8 +538,8 @@ numerics).
 
 The vision encoder expects a 2D `[num_patches, features]` input. Vision merger
 calls require `hidden_states`, `attention_mask`, and `rotary_pos_emb`.
-Qwen3.5 multimodal inputs use `pixel_values` and `image_grid_thw`; Gemma-4
-uses `pixel_values`.
+Qwen3.5 and Muse-Glimmer multimodal inputs use `pixel_values` and
+`image_grid_thw`; Gemma-4 uses `pixel_values`.
 
 ### Qwen3.5 / Qwen3.6 images
 
@@ -581,6 +581,26 @@ Korean), so wrong answers without thinking (17*23 = 159) are the model's.
   N-gram (k=4) took a code rename from 41 to 114 tok/s single-stream and 146
   to 368 at 4 concurrent, with the same output; free text was unchanged in
   speed (43 -> 45).
+
+### Muse-Glimmer
+
+Muse-Glimmer-1.5-30B-int4 (`muse_glimmer`, dense, sliding-window and full
+attention) runs on the PA path. On `dev20261222` with the patched plugin,
+120 greedy tokens of six chat prompts (English and Korean) were identical to
+GenAI's on the same IR, at the same speed (`genai-bench.py`: prefill 35 tok/s,
+decode 2.3, 8 concurrent 13).
+
+- The logits pass through a scalar `output_multiplier` between the lm_head
+  and the soft cap; `find_llm_matmul` steps over it.
+- The vision IR is the whole tower and takes `pixel_values [patches, 1176]`
+  and `image_grid_thw`, both as vLLM's processor emits them. Shapes, text in
+  an image, two images and a photo were answered correctly. Video is untested.
+- An image takes up to 4096 tokens, so a large photo is rejected with 400 at
+  `--max-model-len 4096`; `--mm-processor-kwargs '{"max_image_tokens":1024}'`
+  caps it. Per-request `mm_processor_kwargs` need `--trust-request-mm-kwargs`.
+- 32 GiB: 15.4 GB anon and a 12.9 GB pool text-only (260k tokens; the IR asks
+  for an `f16` KV cache). 4 concurrent requests can differ from single ones
+  where two tokens are nearly tied, as on other bf16 models.
 
 ## Sampler
 
