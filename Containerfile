@@ -25,8 +25,9 @@ RUN pip install -U pip setuptools wheel && \
     pip cache purge && \
     SP=$(python -c 'import sysconfig; print(sysconfig.get_paths()["purelib"])') && \
     test -d "$SP/vllm" && \
-    rm -rf $SP/vllm/vllm_flash_attn $SP/vllm/third_party/deep_gemm $SP/vllm/_flashkda_C.abi3.so $SP/nccl && \
-    { find /opt/vllm-env -type d -name "__pycache__" -exec rm -rf {} + 2>/dev/null || true; }
+    rm -rf $SP/vllm/vllm_flash_attn $SP/vllm/third_party/deep_gemm $SP/vllm/_flashkda_C.abi3.so $SP/nccl
+# Keep the __pycache__ pip writes (140 MB compressed): without it a new
+# container recompiles its imports, 14 s of the start, 18 s as non-root.
 WORKDIR /opt/vllm
 COPY pyproject.toml ./
 RUN pip install --no-deps --no-cache-dir .
@@ -37,8 +38,13 @@ ENV VIRTUAL_ENV=/opt/vllm-env
 ENV PATH="$VIRTUAL_ENV/bin:$PATH"
 WORKDIR /opt/app-root
 COPY vllm_openvino ./vllm_openvino
-RUN mkdir /tmp/hf_home && chgrp -R 0 . && chmod -R g+rwX .
 ENV PYTHONPATH=/opt/app-root VLLM_CACHE_ROOT=/tmp/vllm HOME=/tmp HF_HOME=/tmp/hf_home HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 TORCH_COMPILE_DISABLE=1 OMP_WAIT_POLICY=PASSIVE
+# vLLM inspects the model class in a subprocess on every start (5 s) unless
+# its result is cached; fill the cache for every architecture.
+RUN mkdir /tmp/hf_home && \
+    HOME=/root python -c 'from vllm.model_executor.models.registry import ModelRegistry; ModelRegistry.fill_model_info_cache()' && \
+    test -f /tmp/vllm/modelinfos/vllm-model_executor-models-transformers-TransformersForCausalLM.json && \
+    chgrp -R 0 . /tmp/vllm && chmod -R g+rwX . /tmp/vllm
 # --build-arg GIT_SHA=$(git rev-parse --short HEAD) records the plugin commit.
 ARG GIT_SHA=unknown
 LABEL org.opencontainers.image.revision=$GIT_SHA

@@ -1029,6 +1029,14 @@ decode. Where the time goes, so tuning effort is not spent in the wrong place:
   pool), as GenAI binds them at allocation, instead of in every step's input
   dict (0.4 ms for 80 inputs): Qwen2.5-Coder-0.5B single-stream 66-70 -> 70-71
   tok/s, LFM2.5-350M within noise.
+- **A new container starts in 19-20 s**, against 36-41 s as root and 43 s as
+  UID 1001 with the image before it (Qwen2.5-Coder-0.5B, 8 CPUs, three
+  alternated starts each). Loading and compiling the IR is 1 s of it; the rest
+  is Python imports, so two caches ship in the image. pip's `__pycache__`
+  (347 MB, 140 MB compressed) brings the start to 25 s. vLLM's model info
+  cache (`ModelRegistry.fill_model_info_cache()`, 1 MB) saves the 5 s
+  subprocess that inspects the model class; a volume mounted over `/tmp` hides
+  it. `VLLM_OPENVINO_CACHE_DIR` does not shorten the start of small models.
 - **Decode is memory-bandwidth bound** at ~27-32 GB/s for dense and MoE alike
   (weight bytes per token over step time: Qwen3-1.7B 1.18 GB in 36 ms,
   LFM2.5-8B-A1B 1.0 GB in 34 ms, Gemma-4 26B-A4B 2.4 GB in 90 ms), against a
