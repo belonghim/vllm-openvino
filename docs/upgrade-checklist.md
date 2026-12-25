@@ -157,7 +157,10 @@ and the patched one adds `-patched`; `:patched` moves to the newest patched
 image. The image labels `openvino.cpu-plugin.commit` and
 `openvino.cpu-plugin.patches` name the commit and the PR heads. `:latest`
 stays on the stock nightly until the patched image has also passed the
-smoke test on an AVX2-only and an AMX host.
+smoke test on an AMX host, which we do not have. AVX2 passed emulated: run the
+smoke test on both images with
+`SMOKE_ENV="OV_CPU_MAX_ISA=AVX2 ONEDNN_MAX_CPU_ISA=AVX2"` and compare their
+hashes with each other, not with the baseline.
 
 ```bash
 R=quay.io/joopark/vllm-openvino

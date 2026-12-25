@@ -45,7 +45,4 @@ RUN mkdir /tmp/hf_home && \
     HOME=/root python -c 'from vllm.model_executor.models.registry import ModelRegistry; ModelRegistry.fill_model_info_cache()' && \
     test -f /tmp/vllm/modelinfos/vllm-model_executor-models-transformers-TransformersForCausalLM.json && \
     chgrp -R 0 . /tmp/vllm && chmod -R g+rwX . /tmp/vllm
-# --build-arg GIT_SHA=$(git rev-parse --short HEAD) records the plugin commit.
-ARG GIT_SHA=unknown
-LABEL org.opencontainers.image.revision=$GIT_SHA
 ENTRYPOINT ["vllm", "serve"]

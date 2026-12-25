@@ -1492,6 +1492,15 @@ decode. Where the time goes, so tuning effort is not spent in the wrong place:
   effect there. N-gram (k=4) still cut copy-heavy single-stream decode from
   44.4 to 31.1 ms/tok.
 
+  The patched plugin keeps every hash of the stock one there: the full smoke
+  test (`0.35.0-ov20261222`), and Qwen4-35B-A3B on vLLM 0.36.0rc1, with
+  `ONEDNN_MAX_CPU_ISA=AVX2` set as well, which caps the oneDNN primitives. The
+  GatedDeltaNet and Conv1D patches still pay: Qwen3.5-0.8B prefills 2.2k
+  tokens at 264-278 -> 580-584 tok/s and serves 8 concurrent requests at
+  145-147 -> 186-190 (three alternated runs). LFM3-1.7B, LFM2.5-8B-A1B and
+  Qwen3-1.7B are unchanged. The cap steers kernel selection only, so an
+  AVX-512 instruction reached past it would not fault on this host.
+
 ## Comparison with OpenVINO GenAI
 
 `scripts/genai-compare.sh` runs one workload through the plugin's API and
