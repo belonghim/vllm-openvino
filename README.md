@@ -10,7 +10,7 @@ Models must be pre-exported to OpenVINO IR with [optimum-intel](https://github.c
 
 ## Requirements
 
-- Linux x86-64 with AVX2 or newer
+- Linux x86-64 with AVX2 or newer (measured on AVX-512 and emulated AVX2; AMX is untested)
 - Python >= 3.11, vLLM 0.36.0, OpenVINO >= 2026.4.1
 
 ## Installation
@@ -50,7 +50,7 @@ TORCH_COMPILE_DISABLE=1 OMP_WAIT_POLICY=PASSIVE vllm serve --model /models/<mode
 | `VLLM_OPENVINO_ENABLE_HYPER_THREADING` | `true`, `false`, `auto` | `auto` |
 | `VLLM_OPENVINO_INFERENCE_PRECISION` | `f32`, `f16`, `bf16`; unset = OpenVINO's default | unset |
 | `VLLM_OPENVINO_ENABLE_CPU_PINNING` | `true`, `false`, `auto` | `auto` |
-| `VLLM_OPENVINO_DYNAMIC_QUANTIZATION_GROUP_SIZE` | Activation quantization group for compressed matmuls. Unset = `64` on dense and Hybrid-PA models (+10-21% prefill over OpenVINO's 32 for 0.0002-0.0025 nats, less than the `u8` KV cache; on the stock plugin Qwen3.5 gains 0-8% and LFM3 pays 3-4% of single-stream decode for +19%, `:patched` pays nothing) and OpenVINO's 32 on MoE (little gain, larger accuracy cost); a group named in the IR's `runtime_options` (optimum-intel sets 64 for gemma-4-26B-A4B, 128 for gemma-4-31B) is used instead. `0` disables it | unset |
+| `VLLM_OPENVINO_DYNAMIC_QUANTIZATION_GROUP_SIZE` | Activation quantization group for compressed matmuls. Unset = `64` on dense and Hybrid-PA models (+10-21% prefill over OpenVINO's 32 for 0.0002-0.0025 nats, less than the `u8` KV cache; on the stock plugin Qwen3.5 gains 0-8% and LFM3 pays 3-4% of single-stream decode for +19%, `:patched` pays nothing) and OpenVINO's 32 on MoE (little gain, larger accuracy cost) and on 4-bit weights in groups below 64 (64 is slower there); a group named in the IR's `runtime_options` (optimum-intel sets 64 for gemma-4-26B-A4B, 128 for gemma-4-31B) is used instead. `0` disables it | unset |
 | `VLLM_OPENVINO_SCHEDULING_CORE_TYPE` | Hybrid P/E-core CPUs: `PCORE_ONLY`, `ECORE_ONLY`, `ANY_CORE` | unset |
 | `VLLM_OPENVINO_LA_CACHE_INTERVAL_MULTIPLIER` | Hybrid-PA prefix caching block in 32-token KV blocks (8 = 256 tokens). `0` = OpenVINO GenAI's automatic rule. Smaller = finer prefix hits, more memory per token | `8` |
 | `VLLM_OPENVINO_MTP_DRAFT_VOCAB` | MTP draft lm_head covers token ids below this value; changes speed, not output. `0` = whole vocabulary | `32768` |

@@ -217,6 +217,14 @@ def find_llm_matmul(model: ov.Model):
     return matmul, slice_gather_dim
 
 
+def _is_small_group_weight(op) -> bool:
+    """A 4-bit weight [..., groups, group size] with a group size below 64;
+    zero points have a last dim of 1."""
+    return (op.get_type_name() == "Constant"
+            and op.get_element_type() in (ov.Type.u4, ov.Type.i4)
+            and len(op.shape) >= 3 and 1 < op.shape[-1] < 64)
+
+
 def _sampled_tokens_indices() -> ov.op.Parameter:
     indices = ov.op.Parameter(ov.Type.i64, ov.PartialShape([-1]))
     indices.set_friendly_name("sampled_tokens_indices")
@@ -548,13 +556,15 @@ class OpenVINOCausalLM(nn.Module):
         dq_group_size = envs.VLLM_OPENVINO_DYNAMIC_QUANTIZATION_GROUP_SIZE
         # 64 gives +10-21% prefill over OpenVINO's 32 for 0.0002-0.0025 nats
         # (docs/compatibility.md) except on MoE (router TopK), which gains
-        # little at a larger cost. A group the IR's runtime_options name
-        # (optimum-intel sets one per model) is applied by compile_model
-        # unless the config overrides it.
+        # little at a larger cost, and on 4-bit weights in groups below 64,
+        # where a larger group is as slow as no quantization. A group the IR's
+        # runtime_options name (optimum-intel sets one per model) is applied
+        # by compile_model unless the config overrides it.
         if (dq_group_size is None
                 and not ov_model.has_rt_info(
                     ["runtime_options", "DYNAMIC_QUANTIZATION_GROUP_SIZE"])
-                and not any(op.get_type_name() == "TopK" for op in ov_model.get_ops())):
+                and not any(op.get_type_name() == "TopK" or _is_small_group_weight(op)
+                            for op in ov_model.get_ops())):
             dq_group_size = 64
         if dq_group_size is not None:
             cpu_hint["DYNAMIC_QUANTIZATION_GROUP_SIZE"] = dq_group_size

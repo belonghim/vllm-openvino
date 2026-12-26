@@ -1721,12 +1721,8 @@ TTFT of a question appended to a served 2k-token context:
 | OVMS | 396-400 | 26.5-26.7 | 71-75 | 117-119 | 350-354 |
 | llama.cpp | 259-267 | 32.1-33.1 | 92-93 | 124-126 | 174 |
 
-- llama.cpp decodes a single stream faster on all three models. Part of it is
-  the file: the Qwen3-1.7B IR holds 1.18 GB (its `u8` lm_head is 311 MB and a
-  further 285 MB of layer weights are `u8`), the GGUF 1.06 GB. The rest is not:
-  that is about 28 against 32 GB/s of weights read, and on Qwen3.5-2B, where
-  both files are 1.2 GB, llama.cpp is still 7% ahead of the patched plugin.
-  OpenVINO's decode therefore has room that parity with GenAI does not show.
+- llama.cpp decodes a single stream faster on all three models; the next
+  section splits the gap.
 - The patched plugin prefills 2.0-2.3x faster than llama.cpp on every model
   (the stock one is slower on Qwen3.5-2B) and leads dense and Qwen3.5 batching. On the MoE model it is ahead at c8 and level
   at c16. Its Qwen3-1.7B c8 was 139-141 on a freshly started server.
@@ -1736,6 +1732,48 @@ TTFT of a question appended to a served 2k-token context:
 - Not covered: output quality of Q4_0 against the int4 IRs, speculative
   decoding on either side, AMX, Qwen3.5 on OVMS (it takes no raw prompts for
   multimodal exports).
+
+#### Where the single-stream gap comes from
+
+Qwen3-1.7B, stateful IR in process on the patched plugin, 4 threads, against
+`llama bench` (alternated, loaded host):
+
+- **Not the matmul kernels.** They read the published IR's 1.16 GB of weights
+  in 33.6-35.4 ms, 33-34 GB/s, the rate of the whole llama.cpp step (1.05 GB at
+  31-34 tok/s).
+- **Time outside the matmuls**: 4-5 ms of a 38 ms step, 1 ms of it attention
+  and about 2 ms in no node at all (1.7 of 12.6 ms on Qwen2.5-Coder-0.5B).
+- **Bytes read.** The published IR keeps the lm_head (311 MB) and a fifth of
+  the layers in `u8`. Step time follows the bytes: 38 ms as published, 33-35
+  with a `u4` lm_head, 29-30 with every weight in `u4`.
+
+Those bytes do not buy accuracy over llama.cpp. KL to the unquantized model
+and change of the next token's log loss (33 windows of 512 tokens of this
+repository's text and code and GSM8K, second half scored; the GGUFs against
+their own BF16 over the same text, 66 windows):
+
+| Qwen3-1.7B | weights file | KL (nats) | log loss |
+|---|---|---|---|
+| published int4 IR (group 128, 20% `u8`) | 1.18 GB | 0.109 | +0.048 |
+| the same, lm_head `i4` in groups of 64 | 1.03 GB | 0.122 | +0.053 |
+| NNCF group 64, AWQ + scale estimation, layers all `u4` | 1.07 GB | 0.111 | +0.051 |
+| NNCF group 32, AWQ + scale estimation, layers all `u4` | 1.13 GB | 0.087 | +0.043 |
+| llama.cpp Q4_0 | 1.06 GB | 0.101 | +0.047 |
+| llama.cpp Q4_K_M | 1.11 GB | 0.046 | +0.016 |
+
+- **An `i4` lm_head is the largest lever found.** Served by the plugin
+  (requantized from the published IR's `u8` one, two alternated rounds, tok/s):
+  Qwen3-1.7B 24.7-24.9 -> 27.5-27.7, Qwen3.5-2B 24.1-24.3 -> 27.8-28.7,
+  LFM2.5-8B-A1B 26.3-26.9 -> 29.9; 8 concurrent +0-23%, prefill unchanged. It
+  costs +0.013 KL on Qwen3-1.7B; the other two were not checked for accuracy.
+  With MTP the draft lm_head could no longer be cut to its vocabulary, because
+  `_slice_weight_rows` does not slice sub-byte constants. Not in the plugin.
+- **Group 32 is more accurate but slower.** OpenVINO decodes it at 41 ms
+  against 38 for the published IR although it reads fewer bytes. With dynamic
+  quantization group 64, the plugin's default, it was as slow as with none
+  (45 ms), so the loader now leaves 4-bit weights in groups below 64 at
+  OpenVINO's 32: prefill 533-537 -> 673-685 tok/s, decode 21.7-21.8 -> 23.7,
+  8 concurrent 138-143 -> 164-165. No published IR used here has such groups.
 
 ### OpenVINO's torch.compile integration for vLLM
 
