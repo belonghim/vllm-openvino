@@ -1,15 +1,17 @@
 # Checks the runner's model-free logic against brute-force references: the
 # grammar bitmask row mapping, embedding runs, Hybrid-PA dependency waves and
 # draft verification (greedy, and speculative sampling reproducing the target
-# distribution) and the fast sampler's seeded draws. Run inside the image with the source mounted; smoke-test.sh
+# distribution), the fast sampler's seeded draws and the 4-bit lm_head. Run inside the image with the source mounted; smoke-test.sh
 # does so.
 import sys
 from types import SimpleNamespace as NS
 
 import numpy as np
+import openvino as ov
 import torch
 
 import vllm_openvino.worker_v1.openvino_worker_v1  # noqa: F401 (must import)
+from vllm_openvino.model_executor.model_loader.openvino import requantize_lm_head_int4
 from vllm_openvino.sampler import draw_token
 from vllm_openvino.worker_v1.openvino_model_runner_v1 import (
     OpenVINOModelRunnerV1 as Runner, apply_grammar_bitmask, fill_ngram_history)
@@ -245,6 +247,37 @@ def ngram_history_case(splits, pad=7):
 check("ngram history across chunk splits", all(
     ngram_history_case(splits) for splits in (
         (1, ), (9, ), (1, 2, 3, 9), (2, 9), (5, 6, 7), (8, 9))))
+
+
+def int4_lm_head_error(vocab=5000, hidden=128):
+    """Relative error of the 4-bit rows of an 8-bit lm_head, read back through
+    the graph, so a wrong nibble, group or row order shows. Row 7 is zero."""
+    weight = rng.integers(0, 256, (vocab, hidden), dtype=np.uint8)
+    zero_point = np.full((vocab, 1), 128, np.uint8)
+    weight[7] = 128
+    scale = rng.uniform(0.001, 0.002, (vocab, 1)).astype(np.float16)
+    ops = ov.opset8
+    dequantized = ops.convert(ops.multiply(ops.subtract(
+        ops.convert(ov.op.Constant(weight), ov.Type.f16),
+        ops.convert(ov.op.Constant(zero_point), ov.Type.f16)),
+        ov.op.Constant(scale)), ov.Type.f32)
+    states = ov.op.Parameter(ov.Type.f32, ov.PartialShape([-1, hidden]))
+    model = ov.Model([ops.matmul(states, dequantized, False, True)], [states])
+    core = ov.Core()
+    config = {"INFERENCE_PRECISION_HINT": "f32",
+              "DYNAMIC_QUANTIZATION_GROUP_SIZE": "0"}
+    identity = np.eye(hidden, dtype=np.float32)
+    before = core.compile_model(model, "CPU", config)([identity])[0].copy()
+    assert requantize_lm_head_int4(model, core)
+    after = core.compile_model(model, "CPU", config)([identity])[0]
+    if after[:, 7].any():
+        return float("inf")
+    return np.linalg.norm(after - before) / np.linalg.norm(before)
+
+
+# 16 levels over uniform weights leave 1 / 16 of their RMS, 6.3%.
+check("4-bit lm_head", int4_lm_head_error() < 0.09)
+
 
 print("FAIL: " + ", ".join(failures) if failures else "logic checks passed")
 sys.exit(1 if failures else 0)

@@ -13,6 +13,7 @@ if TYPE_CHECKING:
     VLLM_OPENVINO_INFERENCE_PRECISION: str | None = None
     VLLM_OPENVINO_ENABLE_CPU_PINNING: bool | None = None
     VLLM_OPENVINO_DYNAMIC_QUANTIZATION_GROUP_SIZE: int | None = None
+    VLLM_OPENVINO_LM_HEAD_INT4: bool = False
     VLLM_OPENVINO_LA_CACHE_INTERVAL_MULTIPLIER: int = 8
     VLLM_OPENVINO_MTP_DRAFT_VOCAB: int = 32768
     VLLM_OPENVINO_MTP_DRAFT_CHARS: str = "가-힣"
@@ -123,6 +124,12 @@ environment_variables: dict[str, Callable[[], Any]] = {
     # measure accuracy cost; decode (bandwidth bound) is unaffected.
     "VLLM_OPENVINO_DYNAMIC_QUANTIZATION_GROUP_SIZE":
     lambda: _env_optional_uint("VLLM_OPENVINO_DYNAMIC_QUANTIZATION_GROUP_SIZE"),
+
+    # Requantize an 8-bit lm_head to 4 bits at load. Decode is bandwidth
+    # bound and the lm_head is 20-40% of the bytes a small model reads per
+    # token; costs some accuracy (docs/compatibility.md), so off by default.
+    "VLLM_OPENVINO_LM_HEAD_INT4":
+    lambda: _env_bool("VLLM_OPENVINO_LM_HEAD_INT4", "0"),
 
     # Hybrid-PA prefix caching: the scheduler block (and conv/SSM checkpoint
     # interval) spans this many OpenVINO KV blocks. Default 8 (256 tokens).

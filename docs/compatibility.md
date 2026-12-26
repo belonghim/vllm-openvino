@@ -1755,25 +1755,53 @@ their own BF16 over the same text, 66 windows):
 | Qwen3-1.7B | weights file | KL (nats) | log loss |
 |---|---|---|---|
 | published int4 IR (group 128, 20% `u8`) | 1.18 GB | 0.109 | +0.048 |
-| the same, lm_head `i4` in groups of 64 | 1.03 GB | 0.122 | +0.053 |
+| the same with `VLLM_OPENVINO_LM_HEAD_INT4=1` | 1.03 GB | 0.122 | +0.053 |
 | NNCF group 64, AWQ + scale estimation, layers all `u4` | 1.07 GB | 0.111 | +0.051 |
 | NNCF group 32, AWQ + scale estimation, layers all `u4` | 1.13 GB | 0.087 | +0.043 |
 | llama.cpp Q4_0 | 1.06 GB | 0.101 | +0.047 |
 | llama.cpp Q4_K_M | 1.11 GB | 0.046 | +0.016 |
 
-- **An `i4` lm_head is the largest lever found.** Served by the plugin
-  (requantized from the published IR's `u8` one, two alternated rounds, tok/s):
-  Qwen3-1.7B 24.7-24.9 -> 27.5-27.7, Qwen3.5-2B 24.1-24.3 -> 27.8-28.7,
-  LFM2.5-8B-A1B 26.3-26.9 -> 29.9; 8 concurrent +0-23%, prefill unchanged. It
-  costs +0.013 KL on Qwen3-1.7B; the other two were not checked for accuracy.
-  With MTP the draft lm_head could no longer be cut to its vocabulary, because
-  `_slice_weight_rows` does not slice sub-byte constants. Not in the plugin.
+- **A 4-bit lm_head is the largest lever found**; the plugin offers it (next
+  section).
 - **Group 32 is more accurate but slower.** OpenVINO decodes it at 41 ms
   against 38 for the published IR although it reads fewer bytes. With dynamic
   quantization group 64, the plugin's default, it was as slow as with none
   (45 ms), so the loader now leaves 4-bit weights in groups below 64 at
   OpenVINO's 32: prefill 533-537 -> 673-685 tok/s, decode 21.7-21.8 -> 23.7,
   8 concurrent 138-143 -> 164-165. No published IR used here has such groups.
+
+#### 4-bit lm_head
+
+`VLLM_OPENVINO_LM_HEAD_INT4=1` replaces the published IRs' `u8` lm_head by an
+`i4` one in groups of 64 while loading. Off by default because it changes the
+output. The MTP draft lm_head is still cut from the 8-bit weight, so drafts do
+not change. Patched plugin, 8 CPUs, off -> on, two alternated rounds (one for
+Gemma-4 MTP) on a loaded host, tok/s; log loss of the next token as in the
+table above, 95% paired-bootstrap interval:
+
+| | decode | c8 | log loss |
+|---|---|---|---|
+| Qwen3-1.7B | 24.7-24.9 -> 27.5-27.7 | 175-183 -> 189-200 | +0.005 [0.001, 0.009] |
+| Qwen3.5-0.8B | 48.2-48.9 -> 56.4-58.0 | 269-272 -> 294-312 | +0.011 [0.007, 0.015] |
+| Qwen3.5-2B | 24.1-24.3 -> 27.8-28.7 | 145-159 -> 176-179 | +0.017 [0.013, 0.020] |
+| Qwen3.5-2B, MTP k=1 | 33.8-34.3 -> 37.7-38.5 | 170-176 -> 186 | |
+| LFM3-1.7B | 26.4-27.1 -> 29.8-30.1 | 188-199 -> 203-217 | -0.001 [-0.007, 0.003] |
+| LFM2.5-8B-A1B | 26.3-26.9 -> 29.9 | 79-81 -> 80-81 | -0.003 [-0.015, 0.008] |
+| gemma-4-E2B | 20.6-21.2 -> 23.3-23.4 | 143-151 -> 154-155 | -0.031 [-0.039, -0.023] |
+| gemma-4-E2B, MTP k=2 | 55.0 -> 61.9 | 180 -> 207 | |
+| MiniCPM5-1B | 49.1-49.8 -> 55.4-55.8 | 296-322 -> 368-383 | +0.040 [0.031, 0.049] |
+
+- Prefill is unchanged. Qwen3-1.7B, Qwen3.5-2B and LFM2.5-8B-A1B were timed
+  with IRs requantized offline to the same format.
+- GSM8K, first 300 questions (greedy chat, thinking off, 768 tokens, 8
+  concurrent, one run each), solved off / on: Qwen3.5-2B 202 / 217,
+  Qwen3-1.7B 227 / 228, MiniCPM5-1B 108 / 105. Few answers stay identical and
+  each side solves some the other does not (21 / 36, 16 / 17, 32 / 29), so
+  these are ties, MiniCPM5's log loss notwithstanding.
+- Gemma's lower log loss is probably no gain: its loss on this raw text is
+  4.2 nats, twice the other models'.
+- Weights below 8 bits (Muse-Glimmer's `u4` lm_head) are left alone with a
+  warning. Untested: gemma-4-12B and the 26-35B models.
 
 ### OpenVINO's torch.compile integration for vLLM
 

@@ -277,6 +277,62 @@ def _slice_weight_rows(weight: ov.Output, rows: np.ndarray) -> ov.Output | None:
     return clone(weight) if len(rows) < total_rows else None
 
 
+def quantize_int4(weight: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+    """Symmetric 4-bit values and f16 scales of a float [rows, groups, 64]
+    weight. Each group takes the scale with the smallest squared error among
+    those that clip its largest value by 0, 6 and 12%."""
+    peak = weight.gather(-1, weight.abs().argmax(-1, keepdim=True))
+    best_error = torch.full_like(peak, float("inf"))
+    best_scale = torch.zeros_like(peak)
+    for clip in (0, 0.06, 0.12):
+        scale = (peak / -8 * (1 - clip)).half().float()
+        values = (weight / scale).nan_to_num(0, 0, 0).round().clamp(-8, 7)
+        error = (values * scale - weight).square().sum(-1, keepdim=True)
+        better = error < best_error
+        best_error = torch.where(better, error, best_error)
+        best_scale = torch.where(better, scale, best_scale)
+    values = (weight / best_scale).nan_to_num(0, 0, 0).round().clamp(-8, 7)
+    return values.to(torch.int8), best_scale.half()
+
+
+def requantize_lm_head_int4(model: ov.Model, ov_core: ov.Core) -> bool:
+    """Replace the 8-bit lm_head weight by a 4-bit one in groups of 64.
+    Returns False if the lm_head is not a per-row [vocab, hidden] weight of
+    8 bits or more."""
+    lm_head, _ = find_llm_matmul(model)
+    weight = lm_head.input_value(1)
+    num_rows, hidden = (dim.get_length() for dim in weight.get_partial_shape())
+    if not lm_head.get_transpose_b() or hidden % 64:
+        return False
+    packed = np.empty((num_rows, hidden // 2), dtype=np.uint8)
+    scales = np.empty((num_rows, hidden // 64, 1), dtype=np.float16)
+    for start in range(0, num_rows, 2048):  # blocks that fit the CPU cache
+        rows = np.arange(start, min(start + 2048, num_rows))
+        part = _slice_weight_rows(weight, rows)
+        if part is None:
+            return False
+        part = ov.opset8.convert(part, ov.Type.f32)
+        floats = ov_core.compile_model(
+            ov.Model([part], []), "CPU",
+            {hints.inference_precision: ov.Type.f32, props.cache_dir: ""})([])[0]
+        values, scale = quantize_int4(
+            torch.from_numpy(floats).view(len(rows), -1, 64))
+        nibbles = values.view(len(rows), -1).numpy().view(np.uint8) & 15
+        packed[rows] = nibbles[:, 0::2] | nibbles[:, 1::2] << 4
+        scales[rows] = scale.numpy()
+    constant = ov.op.Constant(
+        ov.Tensor(packed, ov.Shape([num_rows, hidden // 64, 64]), ov.Type.i4),
+        shared_memory=False)
+    scaled = ov.opset8.multiply(ov.opset8.convert(constant, ov.Type.f16),
+                                ov.op.Constant(scales))
+    reshaped = ov.opset8.reshape(
+        scaled, np.array([num_rows, hidden], dtype=np.int64), False)
+    lm_head.input(1).replace_source_output(
+        ov.opset8.convert(reshaped, ov.Type.f32).output(0))
+    model.validate_nodes_and_infer_types()
+    return True
+
+
 def _draft_token_ids(model_config: ModelConfig,
                      num_rows: int) -> np.ndarray | None:
     """Ascending token ids of the MTP draft lm_head: ids below
@@ -513,6 +569,16 @@ class OpenVINOCausalLM(nn.Module):
             mtp_model = ov_core.read_model(str(Path(mtp_dir) / "openvino_model.xml"))
             self.mtp_shared_kv = prepare_shared_kv_drafter(
                 ov_model, mtp_model, Path(mtp_dir), model_config.hf_text_config)
+        # After the MTP models: the draft lm_head is cut from the 8-bit one.
+        if envs.VLLM_OPENVINO_LM_HEAD_INT4:
+            start = time.perf_counter()
+            if requantize_lm_head_int4(ov_model, ov_core):
+                logger.info("lm_head requantized to 4 bits in %.1f s",
+                            time.perf_counter() - start)
+            else:
+                logger.warning(
+                    "VLLM_OPENVINO_LM_HEAD_INT4 ignored: the lm_head already "
+                    "has fewer than 8 bits or an unsupported layout")
         ov_device = "CPU"
 
         perf_mode = envs.VLLM_OPENVINO_PERFORMANCE_MODE
