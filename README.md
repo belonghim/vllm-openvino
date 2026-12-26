@@ -11,7 +11,7 @@ Models must be pre-exported to OpenVINO IR with [optimum-intel](https://github.c
 ## Requirements
 
 - Linux x86-64 with AVX2 or newer
-- Python >= 3.11, vLLM 0.35.0, OpenVINO >= 2026.4.1
+- Python >= 3.11, vLLM 0.36.0, OpenVINO >= 2026.4.1
 
 ## Installation
 
@@ -133,7 +133,7 @@ The serving path is chosen from the IR. Both need `ScaledDotProductAttention` (o
 - `thinking_token_budget` (needs `--reasoning-parser`)
 - Gemma 3 and Gemma 4, text and image
 - Qwen3.5/3.6 text and image, LFM2.5 (Hybrid-PA)
-- Qwen4-35B-A3B text and image (Hybrid-PA with sparse attention and n-gram embeddings): needs the image's 2027.0 nightly and runs in 32 GiB (22 GiB anon; the 20.8 GB n-gram table stays memory-mapped and only a few rows are read per step). Matched GenAI's answers on 30 long-context retrieval prompts. MTP k=1: single stream 12.4 -> 14.8 tok/s, 4 concurrent 20.6 -> 23.7. The IR exported from 2026-12-17 on needs 25.4 GiB anon, 27.6 with MTP: to run MTP in 32 GiB add `--max-num-batched-tokens 512`
+- Qwen4-35B-A3B text and image (Hybrid-PA with sparse attention and n-gram embeddings): serve with `--tokenizer-mode=hf` (vLLM's default for this model wants a native tokenizer the IR does not ship, and chat requests return 400). Needs the image's 2027.0 nightly and runs in 32 GiB (22 GiB anon; the 20.8 GB n-gram table stays memory-mapped and only a few rows are read per step). Matched GenAI's answers on 30 long-context retrieval prompts. MTP k=1: single stream 12.4 -> 14.8 tok/s, 4 concurrent 20.6 -> 23.7. The IR exported from 2026-12-17 on needs 25.4 GiB anon, 27.6 with MTP: to run MTP in 32 GiB add `--max-num-batched-tokens 512`
 - LFM3 (Hybrid-PA): needs OpenVINO 2026.5 or newer (the image pins a 2027.0 nightly). It ships `repetition_penalty: 1.1`, which disables n-gram drafts; send `"repetition_penalty": 1.0` to use them
 - MiniCPM5 (PagedAttention; Llama architecture, no model-specific code): serve with `--reasoning-parser qwen3 --tool-call-parser minicpm5 --enable-auto-tool-choice --default-chat-template-kwargs '{"enable_thinking": true}'`. Without an `enable_thinking` default the model may skip `<think>`, and the `qwen3` parser then returns the whole answer, tool calls included, as reasoning
 - Muse-Glimmer-1.5-30B text and image (PagedAttention): serve with `--reasoning-parser muse_glimmer --tool-call-parser muse_glimmer --enable-auto-tool-choice` in 32 GiB. An image takes up to 4096 tokens; cap it with `--mm-processor-kwargs '{"max_image_tokens":1024}'`. A dense 14 GB IR, so slow: 2.3 tok/s decode and 35 tok/s prefill on 8 CPUs, the same as GenAI

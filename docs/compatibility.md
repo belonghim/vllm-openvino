@@ -2,7 +2,7 @@
 
 ## Requirements
 
-- vLLM `0.35.0`
+- vLLM `0.36.0`
 - OpenVINO `>= 2026.4.1`; the image pins nightly `2027.0.0.dev20261222`
   (`0dda0d103e0`, see OpenVINO Upgrades in `upgrade-checklist.md`). Every
   smoke-test output and logprobs hash has stayed the same from `2026.5.0`
@@ -121,14 +121,14 @@ Tracked upstream:
   every output and logprobs hash unchanged, Qwen4 included; Qwen3.5 and
   Gemma-4 image requests worked under the Rust frontend.
 - [#75084](https://github.com/vllm-project/vllm/pull/75084) (main after
-  0.36.0rc0) sends new requests' blocks as int32 arrays in
+  0.36.0rc0, not in 0.36.0) sends new requests' blocks as int32 arrays in
   `NewRequestData.packed_block_ids`; `block_ids` becomes a read-only list view,
   so reads are unchanged but the warmup's constructor call failed at startup.
   The warmup passes whichever field the installed vLLM has. Main `4dbe93475`
   (0.36.0rc1.dev380) and 0.35.0 then passed the smoke test with the default
   frontend, every output and logprobs hash unchanged.
 - [#57294](https://github.com/vllm-project/vllm/pull/57294) (main after
-  0.36.0rc0, `ece69698e`; not on `releases/v0.36.0`) adds vLLM's own Qwen4
+  0.36.0rc0, `ece69698e`; not in 0.36.0) adds vLLM's own Qwen4
   CPU backend, and `Qwen4ExpForConditionalGenerationConfig` now calls its
   `verify_cpu_config` whenever `current_platform.is_cpu()`. The plugin's
   platform is `PlatformEnum.CPU`, so Qwen4 fails at startup on any host
@@ -172,13 +172,16 @@ Tracked upstream:
   platform supply a `KVCacheConfigBuilder`. The plugin keeps the default:
   Hybrid-PA exposes only attention specs and allocates conv/SSM state itself.
 
-vLLM 0.35.0 (PyPI wheel, tag `4cc0dd4cb`) needs `torchvision==0.29.2` (0.29.0
-fails to resolve) and `transformers >= 5.16.1, < 5.26`. On the image built
-with those pins the smoke test passed on both frontends with every output and
-logprobs hash unchanged from 0.34.0 and throughput at or above the baseline.
-The image pins Transformers 5.25.1, the newest in that range; moving it from
-5.18.0 left every output and logprobs hash unchanged.
-On the tag, Qwen3.5 and Gemma-4 image requests worked under the Rust frontend.
+vLLM 0.36.0 (PyPI wheel, tag `770a0d5ea`; four commits after rc1, none in code
+the plugin uses) needs `torch==2.14.0`, `torchvision==0.29.2` and
+`transformers >= 5.18, < 5.28`; the image keeps Transformers 5.25.1 (vLLM's
+own tests run 5.27.0, untested here). The full smoke test passed on both
+frontends with every output and logprobs hash unchanged from 0.35.0, and
+throughput matched 0.35.0 when alternated on the same loaded host (two rounds,
+0.35.0 / 0.36.0 tok/s: Qwen3-1.7B 23.4-23.6 / 23.3-23.6, Qwen3.5-0.8B
+39.6-40.3 / 40.9-41.3, Qwen2.5-Coder-0.5B 68.4-68.7 / 68.9-69.9). Image
+requests worked on Qwen3.5 and Gemma-4 (both frontends) and Qwen4 (Python).
+The patched CPU plugin gave the same hashes, Qwen4 included.
 
 The copies track vLLM-side formats the plugin consumes. Since 0.33.0 the
 grammar bitmask gives each structured-output request a fixed block of
@@ -314,7 +317,7 @@ and `ngram_history [tokens, 2]`, which gave the same embeddings as GenAI's
 whole-prompt call at any chunk split. vLLM resolves the IR's
 `Qwen4MoeForConditionalGeneration` to its Transformers fallback, whose
 processor serves images; positions use the Qwen3.5 M-RoPE path.
-vLLM main after 0.35.0 ([#71659](https://github.com/vllm-project/vllm/pull/71659))
+vLLM 0.36.0 ([#71659](https://github.com/vllm-project/vllm/pull/71659))
 defaults this architecture to `tokenizer_mode=qwen4`, which needs the
 checkpoint's native `tokenization_qwen4.py`; the IR ships the Jinja
 `tokenizer-compat` tokenizer, so every chat request returns 400 ("requires
@@ -324,13 +327,11 @@ token count and text as on 0.35.0 (so did Qwen3.5 and Gemma-4).
 
 The 2026-12-17 re-export (optimum-intel `2d0d633`, Transformers 5.27.1; the
 model card asks for OpenVINO `2027.0.0.dev20261217`) names the config
-`qwen4_moe`. vLLM 0.35.0 with Transformers 5.25.1 cannot parse it and stops
-at startup; vLLM's temporary adapter, which rewrites it to `qwen4_exp`, is
-in `v0.36.0rc0` and on main. On main `4dbe93475` with `--tokenizer-mode=hf`
+`qwen4_moe`, which Transformers 5.25.1 cannot parse; vLLM's temporary adapter,
+in 0.36.0, rewrites it to `qwen4_exp` (0.35.0 stops at startup). On main `4dbe93475` with `--tokenizer-mode=hf`
 and #57294's check lifted, the text smoke test passed on `dev20261216` and
 `dev20261218` with the same (new) hashes, and on `dev20261216` a greedy
-image request described the image correctly. Qwen4 therefore has no
-smoke-test run on 0.35.0 images until the vLLM 0.36 bump.
+image request described the image correctly.
 
 Measured on the int4 IR (8 CPUs, 64 GiB, OpenVINO `2027.0.0.dev20261208`):
 - Greedy output matched GenAI's continuous-batching `VLMPipeline` for 64
@@ -575,7 +576,7 @@ Korean), so wrong answers without thinking (17*23 = 159) are the model's.
   parallel tool call thought past 2048 tokens and an unbounded JSON array
   never closed. With OpenBMB's sampling (`temperature 0.9, top_p 0.95`) or
   `maxItems`, both finished.
-- The Rust frontend has no `minicpm5` tool parser (0.35.0); reasoning, budgets and JSON schema work there.
+- The Rust frontend has no `minicpm5` tool parser (0.36.0); reasoning, budgets and JSON schema work there.
 - 8 CPUs, 256-token greedy completions on a loaded host (load 9-15): 47 /
   164 / 284 / 513 / 707 tok/s aggregate at 1 / 4 / 8 / 16 / 32 requests.
   N-gram (k=4) took a code rename from 41 to 114 tok/s single-stream and 146
@@ -743,8 +744,8 @@ OpenVINO GenAI's MTP strategy (`mtp_model_transforms.cpp`):
   draft logits (top-k clamped to the draft vocabulary) and keep it as q for
   verification. This is vLLM's `draft_sample_method="probabilistic"` whatever
   the option says; `draft_temperature_scale`
-  ([#72219](https://github.com/vllm-project/vllm/pull/72219), main after
-  0.35.0) is rejected at startup. Both change acceptance only, not the output
+  ([#72219](https://github.com/vllm-project/vllm/pull/72219), in
+  0.36.0) is rejected at startup. Both change acceptance only, not the output
   distribution.
 
 The full lm_head (248,320 x 2,048 u8, 508 MB on Qwen3.5-2B) made a k=1 draft
@@ -1802,6 +1803,6 @@ integration is released or supports the current vLLM.
   openvinotoolkit/openvino#36346, kept `auto` on Python; without it a text
   model started on Rust and `prompt_logprobs` returned 200 (the 2026.5.1
   release wheel has no such entry). `VLLM_USE_RUST_FRONTEND=1` still forces
-  Rust and the 200. `v0.36.0rc1` has neither: it defaults to `0` (Python),
+  Rust and the 200. 0.36.0 has neither: it defaults to `0` (Python),
   and an explicit `auto` starts a text model on Rust (`prompt_logprobs` 200)
   and multimodal models on Python (`reason=multimodal`).

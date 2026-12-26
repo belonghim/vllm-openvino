@@ -49,7 +49,7 @@ MODELS=(
   "LFM2.5-8B-A1B-int4-ov"
 )
 # Models that do not fit the default run, ';'-separated in the same format,
-# e.g. SMOKE_MEMORY=32g SMOKE_MODELS="Qwen4-35B-A3B-int4-ov --language-model-only".
+# e.g. SMOKE_MEMORY=32g SMOKE_MODELS="Qwen4-35B-A3B-int4-ov --language-model-only --tokenizer-mode=hf".
 # Runs only these (no preemption or draft checks); --update-baseline then
 # adds them to the baseline instead of replacing it.
 [[ -n "${SMOKE_MODELS:-}" ]] && IFS=';' read -ra MODELS <<< "$SMOKE_MODELS"

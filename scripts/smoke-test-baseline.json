@@ -58,18 +58,18 @@
     "output_sha": "8d05382beda4519a",
     "logprobs_sha": "61b6e19b90822278"
   },
-  "Qwen4-35B-A3B-int4-ov (--language-model-only)": {
-    "total_ms": 170965,
-    "total_tokens": 1280,
-    "avg_tps": 7.49,
-    "output_sha": "7d717b19b7b8f0e7",
-    "logprobs_sha": "7daf828aab29c909"
-  },
   "gemma-4-E2B-it-int4-ov (--speculative-config={\"method\":\"mtp\",\"model\":\"/drafter\",\"num_speculative_tokens\":2})": {
     "total_ms": 28672,
     "total_tokens": 1105,
     "avg_tps": 38.54,
     "output_sha": "f3e5bf7e0989d331",
     "logprobs_sha": "c3c18d0d7b37be14"
+  },
+  "Qwen4-35B-A3B-int4-ov (--language-model-only --tokenizer-mode=hf)": {
+    "total_ms": 228680,
+    "total_tokens": 1280,
+    "avg_tps": 5.6,
+    "output_sha": "d6b17c2d83d361a6",
+    "logprobs_sha": "971d078d363007f8"
   }
 }
