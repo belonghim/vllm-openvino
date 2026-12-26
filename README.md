@@ -4,7 +4,7 @@
 
 ## What is this?
 
-An OpenVINO backend for vLLM: vLLM's scheduler and OpenAI-compatible API server run OpenVINO IR models on Intel CPUs. On the same IR and 8 CPUs it matched OpenVINO Model Server up to 8 concurrent requests and kept batching past 8 (Qwen3-1.7B, 16 concurrent: 254 vs 146-157 tok/s), and single-stream decode was 1.5x faster than vLLM's own CPU backend on a w4a16 checkpoint. See `docs/compatibility.md` ("Comparison with OVMS and vLLM's CPU Backend").
+An OpenVINO backend for vLLM: vLLM's scheduler and OpenAI-compatible API server run OpenVINO IR models on Intel CPUs. On the same IR and 8 CPUs it decodes as fast as OpenVINO Model Server 2026.5.1 and prefills about 1.2x (Qwen3-1.7B) to 1.35x (LFM2.5-8B-A1B) faster; OVMS batches only as many requests as it has CPUs until `OVMS_GRAPH_QUEUE_MAX_SIZE` is raised in its `graph.pbtxt`, the plugin needs no setting. Against llama.cpp (Q4_0) it prefills 2.2-2.4x and serves 16 concurrent requests 1.4-1.5x faster on Qwen3-1.7B, but llama.cpp decodes a single stream faster on all three models measured (7-25%, depending on model and image). Single-stream decode was 1.5x faster than vLLM's own CPU backend on a w4a16 checkpoint. See `docs/compatibility.md` ("Comparison with OVMS and vLLM's CPU Backend", "Comparison with llama.cpp").
 
 Models must be pre-exported to OpenVINO IR with [optimum-intel](https://github.com/huggingface/optimum-intel). Only the OpenVINO CPU device is supported.
 

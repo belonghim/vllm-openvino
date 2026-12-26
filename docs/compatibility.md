@@ -1051,7 +1051,8 @@ decode. Where the time goes, so tuning effort is not spent in the wrong place:
   is flat from 4 to 24 threads (33.5-34.5 ms), so a single stream needs ~4
   CPUs; only reading fewer bytes makes it faster. On MoE models
   `GatherMatmulCompressed` is 62-78% of node time.
-- **Dense and PagedAttention kernels have no waste left to remove.**
+- **Dense and PagedAttention kernels show no waste in the profile**, though
+  llama.cpp decodes a single stream faster (Comparison with llama.cpp).
   Per-node `PERF_COUNT` profile on `2027.0.0.dev20261208` (8 CPUs, ms per
   infer):
 
@@ -1675,16 +1676,66 @@ each; they agreed within 5%.
   128 changes outputs at near-ties (57/300 identical on LFM2.5) without a
   consistent direction: Qwen3.5 gained 16 GSM8K questions and lost 8 MMLU
   ones.
-- OVMS admitted only 8 requests at a time here: its executor log showed at
-  most 8 scheduled requests, so c16 ran in two waves (unary and streaming
-  alike). Its default `rest_workers` (the CPU count) capped it at 4 until set
-  to 64, and no documented option lifted the 8. The plugin batches all 16.
+- OVMS's 8 is a default, not a limit. It admits as many requests as it has
+  CPUs (16 of 16 with `--cpus=16`), so c16 ran in two waves above. The
+  setting is a comment line in `graph.pbtxt`: write the file with
+  `ovms --configure --model_path <dir> --task text_generation` and change
+  `# OVMS_GRAPH_QUEUE_MAX_SIZE: AUTO` to a number (clamped to the host's
+  hardware threads, 24 here). On OVMS 2026.5.1 Qwen3-1.7B at c16 then went
+  from 160-167 to 277 tok/s, against the plugin's 301-308 in the same session.
+  `rest_workers` (default: the CPU count) has to be raised as well.
 - vLLM's CPU backend is 1.5x (w4a16) to 2.8x (bf16) slower single-stream and
   its w4a16 prefill is 2.3x slower; it reserves its KV space up front.
 - Memory: OVMS grows its KV cache on demand (`cache_size 0`); the plugin's
   default pool is sized to the container limit and its pages become resident
   as blocks are used, so its peak reflects the pool touched by the run, not a
   floor. vLLM CPU's figure includes its 4 GiB KV space.
+
+### Comparison with llama.cpp
+
+`scripts/genai-bench.py api <base url> <model>` against each server, one at a
+time with `--cpus=8 --memory=16g`: plugin 0.36.0 on `dev20261222` (stock and
+patched), OVMS 2026.5.1 on the same IR with the graph queue raised,
+llama.cpp build 13709 (`4d2408eae`, `ghcr.io/ggml-org/llama.cpp:server`,
+`-t 8 -tb 8 -np 16 -c 65536`) on Q4_0 GGUFs of the same models. Two alternated
+rounds on a loaded host (load 13-28); decode is single-stream, repeated is the
+TTFT of a question appended to a served 2k-token context:
+
+| Qwen3-1.7B | prefill | decode | c8 | c16 | repeated (ms) |
+|---|---|---|---|---|---|
+| plugin | 786-800 | 23.6-24.4 | 168-179 | 320-326 | 71-73 |
+| plugin, patched | 775-788 | 23.7-24.8 | 182-183 | 310-329 | 76-79 |
+| OVMS | 641-662 | 23.7-24.3 | 170-178 | 291 | 72-80 |
+| llama.cpp | 337-353 | 28.8-31.3 | 94-98 | 215-224 | 121-132 |
+
+| Qwen3.5-2B | prefill | decode | c8 | c16 | repeated (ms) |
+|---|---|---|---|---|---|
+| plugin | 268-269 | 19.7-22.3 | 113-114 | 156-159 | 819-860 |
+| plugin, patched | 751-769 | 24.2-24.6 | 154-160 | 260-267 | 327-328 |
+| llama.cpp | 371-377 | 25.7-26.4 | 70-72 | 129-131 | 127-137 |
+
+| LFM2.5-8B-A1B | prefill | decode | c8 | c16 | repeated (ms) |
+|---|---|---|---|---|---|
+| plugin | 536-541 | 27.0-27.6 | 76-78 | 111-120 | 341-350 |
+| plugin, patched | 541-551 | 27.0-27.7 | 80-81 | 123-125 | 322-325 |
+| OVMS | 396-400 | 26.5-26.7 | 71-75 | 117-119 | 350-354 |
+| llama.cpp | 259-267 | 32.1-33.1 | 92-93 | 124-126 | 174 |
+
+- llama.cpp decodes a single stream faster on all three models. Part of it is
+  the file: the Qwen3-1.7B IR holds 1.18 GB (its `u8` lm_head is 311 MB and a
+  further 285 MB of layer weights are `u8`), the GGUF 1.06 GB. The rest is not:
+  that is about 28 against 32 GB/s of weights read, and on Qwen3.5-2B, where
+  both files are 1.2 GB, llama.cpp is still 7% ahead of the patched plugin.
+  OpenVINO's decode therefore has room that parity with GenAI does not show.
+- The patched plugin prefills 2.0-2.3x faster than llama.cpp on every model
+  (the stock one is slower on Qwen3.5-2B) and leads dense and Qwen3.5 batching. On the MoE model it is ahead at c8 and level
+  at c16. Its Qwen3-1.7B c8 was 139-141 on a freshly started server.
+- llama.cpp answers a repeated context sooner on the hybrid models. The plugin
+  restarts at a 256-token state checkpoint; what llama.cpp recomputes was not
+  checked.
+- Not covered: output quality of Q4_0 against the int4 IRs, speculative
+  decoding on either side, AMX, Qwen3.5 on OVMS (it takes no raw prompts for
+  multimodal exports).
 
 ### OpenVINO's torch.compile integration for vLLM
 

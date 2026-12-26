@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """One workload for the plugin's API and for OpenVINO GenAI on the same IR.
 
-  genai-bench.py api                 # against a running server on 127.0.0.1:8080
+  genai-bench.py api [base url] [model]   # any OpenAI-compatible server, default the plugin on 127.0.0.1:8080
   genai-bench.py genai <model_dir> <threads> <prefix caching 0|1> [mtp k]   # in-process
 
 Prints one JSON line: prefill tok/s of a ~2k-token prompt, single-stream
@@ -10,19 +10,22 @@ decode tok/s, the total tok/s of 8 concurrent requests, and the median TTFT
 (no chat template) and greedy with ignore_eos and no repetition penalty (vLLM
 would take one from generation_config.json), so both sides run the same
 tokens until a near-tie flips; on MoE models the text decides which experts a
-step reads. Driven by genai-compare.sh.
+step reads. Driven by genai-compare.sh. BURST=16 changes the concurrent
+request count (up to 16).
 """
 import json
+import os
 import statistics
 import sys
 import time
 
 DECODE_PROMPT = "Write a detailed essay about the history of computing.\n\n"
 DECODE_TOKENS = 256
-BURST = 8
+BURST = int(os.environ.get("BURST", 8))
 BURST_TOKENS = 128
 TOPICS = ["rivers", "volcanoes", "railways", "honey bees", "glaciers",
-          "lighthouses", "typewriters", "coral reefs"]
+          "lighthouses", "typewriters", "coral reefs", "deserts", "bridges",
+          "clocks", "tea", "submarines", "castles", "maps", "windmills"]
 
 
 def long_prompt(nonce: int) -> str:
@@ -43,16 +46,16 @@ def burst_prompts() -> list[str]:
     return [f"Write a long article about {t}.\n\n" for t in TOPICS[:BURST]]
 
 
-def bench_api() -> dict:
+def bench_api(base_url: str = "http://127.0.0.1:8080/v1", model: str = "/models") -> dict:
     import urllib.request
     from concurrent.futures import ThreadPoolExecutor
 
     def stream(prompt: str, max_tokens: int) -> tuple[float, float, int, int]:
-        body = {"model": "/models", "prompt": prompt, "max_tokens": max_tokens,
+        body = {"model": model, "prompt": prompt, "max_tokens": max_tokens,
                 "temperature": 0, "repetition_penalty": 1.0, "ignore_eos": True, "stream": True,
                 "stream_options": {"include_usage": True}}
         req = urllib.request.Request(
-            "http://127.0.0.1:8080/v1/completions", json.dumps(body).encode(),
+            f"{base_url}/completions", json.dumps(body).encode(),
             {"Content-Type": "application/json"})
         start = time.perf_counter()
         first = last = start
@@ -92,7 +95,6 @@ def bench_api() -> dict:
 
 
 def bench_genai(model_dir: str, threads: int, prefix_caching: bool, mtp: int) -> dict:
-    import os
     import openvino_genai as ov_genai
 
     def config(max_tokens: int):
@@ -148,7 +150,7 @@ def bench_genai(model_dir: str, threads: int, prefix_caching: bool, mtp: int) ->
 
 if __name__ == "__main__":
     if sys.argv[1] == "api":
-        result = bench_api()
+        result = bench_api(*sys.argv[2:4])
     else:
         result = bench_genai(sys.argv[2], int(sys.argv[3]), sys.argv[4] == "1",
                              int(sys.argv[5]) if len(sys.argv) > 5 else 0)
