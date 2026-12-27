@@ -559,6 +559,30 @@ cached images and concurrent requests:
   (t, h, w) in rows 1-3, computed by vLLM's `Qwen3VLForConditionalGeneration`;
   decode positions are `index + rope_delta`.
 
+Qwen3.5-4B and 9B (`OpenVINO/Qwen3.5-4B-int4-ov`, `-9B-int4-ov`, 0.36.0
+`:patched` image, `dev20261222`, MTP with 2 drafts to 8 requests, 16 GiB,
+8 CPUs, `--max-model-len 8192`) worked in English and Korean, with images
+(single, two in a prompt, concurrent), JSON schema, tool calls (auto, parallel,
+forced, result turns, thinking on and off) and a 3.2k-token retrieval prompt,
+cold and repeated. On 9B, JSON with thinking on was still thinking at the 1,500
+token limit. The KV pool was 46k tokens on 4B and 24k on 9B. One round on a
+loaded host, 160 tokens, tok/s:
+
+| `:patched` | 1 thinking | 1 not thinking | 8 | 16 | prefill | GSM8K, 300 questions |
+|---|---|---|---|---|---|---|
+| 4B | 11.3 | 11.4 | 71 | 110 | 278 | - |
+| 4B, MTP | 22.7 | 21.7 | 93 | 108 | 271 | 269 |
+| 9B | 6.8 | 6.8 | 46 | 74 | 147 | - |
+| 9B, MTP | 13.9 | 13.8 | 58 | 69 | 134 | 278 |
+
+- 120 greedy tokens of six prompts on 4B were identical to GenAI's with
+  `VLLM_OPENVINO_DYNAMIC_QUANTIZATION_GROUP_SIZE=32`. At the plugin's default
+  of 64 all six part from it at some point, as expected from the setting.
+- Both misread short text in 640x320 test images (`INVOICE 4729` as `INVOICE
+  47`). It is not the plugin or the IR: GenAI misreads the same images, and so
+  does the original 4B in PyTorch (`INVOICE 47`, `rom86` for `ROOM 83516`).
+  The vision embeddings match PyTorch's (median cosine 0.996-0.999).
+
 ### MiniCPM5
 
 MiniCPM5-1B is a `LlamaForCausalLM` stateful export and runs on the PA path
