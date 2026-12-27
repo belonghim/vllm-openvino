@@ -1316,13 +1316,14 @@ decode. Where the time goes, so tuning effort is not spent in the wrong place:
   ordered by sequence first, and the static partition gives a long prompt's
   contiguous items to a few threads while the rest get one-token sequences.
   Each decoding request added about 9% to a prefill step. Iterating the
-  sequences innermost, a one-line change to #40818 (local commit, not pushed),
-  removes it: Qwen3.5-4B, 2.7k-token prompt in 512-token chunks next to 0 / 4 /
+  sequences innermost, a one-line change in #40818's
+  head `3caf2e44`, removes it: Qwen3.5-4B, 2.7k-token prompt in 512-token chunks next to 0 / 4 /
   8 decoding requests, no speculation, 280-288 / 189-199 / 155-165 -> 262-289 /
   265-274 / 262-269 tok/s; 8 and 16 concurrent decodes unchanged; every
   smoke-test hash unchanged, Qwen4 included. In the README's chunked prefill
-  load the longest pause at 512 goes 3.1-3.2 -> 2.3 s on 4B and 5.2-5.5 ->
-  4.1 s on 9B. The same reordering of `PagedCausalConv1D` made no clear
+  load the longest pause at 512 goes 3.1-3.2 -> 2.0-2.2 s on 4B and
+  5.2-5.5 -> 3.9-4.1 s on 9B, and the whole load finishes about 20% sooner
+  (85-87 -> 68 s, 141-145 -> about 120 s). The same reordering of `PagedCausalConv1D` made no clear
   difference.
 
   With that kernel fixed, a Qwen3.5-0.8B prefill is 1707 ms, of which the
@@ -1347,7 +1348,8 @@ decode. Where the time goes, so tuning effort is not spent in the wrong place:
   a sequence of exactly `window` tokens lost 5% to the f32 rebuild. Node time
   at 6144 x 4 taps, bf16, 16 sequences: 4 tokens 664 -> 634 us, 8 tokens
   1306 -> 756, 64 tokens 11730 -> 3882, output and state bit-identical. The
-  pinned head (`0dfd2a43`) only restructures that code after review: the full
+  head `0dfd2a43` (now `81d0210d`, two preprocessor lines more, same hashes)
+  only restructures that code after review: the full
   smoke test keeps every hash, Qwen4's current IR gives the stock plugin's
   (vLLM 0.36.0rc1), and LFM3-1.7B decodes at 25.5-26.4 tok/s against 26.4-26.6
   before, alternated. A 2026.5.0 plugin with
