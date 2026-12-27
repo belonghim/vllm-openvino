@@ -975,8 +975,31 @@ the `bf16` rounding of the main model. Over 12 prompts the top-2 logprobs are
 all; with `f32` k=0 and k=2 agree exactly. Image requests, the Rust frontend
 and vLLM 0.36.0rc1 work.
 
-Only E2B was measured. `gemma4_unified_assistant` (the drafter of
-gemma-4-12B) has no optimum-intel export.
+gemma-4-E4B-it (`OpenVINO/gemma-4-E4B-it-int4-ov` and `-int8-ov`, 0.36.0 image,
+stock `dev20261222`, 16 GiB, 8 CPUs) works with its own drafter exported the
+same way: chat in English and Korean, images (single, two in a prompt,
+concurrent), JSON schema, tool calls and a 3.4k-token retrieval prompt, cold
+and on a prefix hit. Up to 120 greedy tokens of six prompts were identical to GenAI's on
+the int4 IR, at 306-308 against 248-256 tok/s prefill, 10.1-10.2 against 10.5
+decode and 77 against 75-77 at 8 concurrent. Asked for the circles in an image
+of five, the int8 IR answers six, and so does GenAI. 160 tokens per request, English, Korean
+and code chat prompts, loaded host, two alternated rounds for int4 and one for
+int8, tok/s:
+
+| E4B | 1 greedy | 1 sampled | 4 | 8 | 16 | acceptance |
+|---|---|---|---|---|---|---|
+| int4 | 10.0-10.3 | 9.8-9.9 | 39-40 | 74-75 | 137-138 | - |
+| int4, k=1 | 16.7-16.8 | 15.5-15.6 | 55-56 | 96-97 | 135-139 | 0.67 |
+| int4, k=2 | 19.9-20.0 | 18.4-19.0 | 64-65 | 100-103 | 120-127 | 0.54 |
+| int4, k=3 | 22.0-22.3 | 21.1-21.4 | 67 | 96-97 | 110-113 | 0.46 |
+| int4, 4-bit lm_head | 10.9-11.0 | 10.8-10.9 | 43-44 | 80-82 | 143-147 | - |
+| int4, 4-bit lm_head, k=2 | 21.6-21.9 | 20.3 | 63-65 | 101-105 | 126-129 | 0.55 |
+| int8 | 7.1 | 7.0 | 28 | 51 | 99 | - |
+| int8, k=2 | 14.5 | 13.3 | 46 | 77 | 124 | 0.59 |
+
+GSM8K, first 300 questions, greedy with k=2: int8 277, int4 279, int4 with the
+4-bit lm_head 278. `gemma4_unified_assistant` (the drafter of gemma-4-12B) has
+no optimum-intel export.
 
 Drawing a token from a probability row (drafts, and verification of sampled
 requests) uses a cumulative sum instead of `torch.multinomial`: 0.26 against
