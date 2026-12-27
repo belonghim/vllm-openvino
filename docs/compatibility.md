@@ -881,6 +881,32 @@ The rest of the gap to no speculation at 16 is the catch-up on Qwen3.5.
 On Qwen4 (vLLM 0.36.0rc1, one run) k=2 still beat no drafts at 4 requests
 (17.3 against 15.5 tok/s) and tied at 8, so keep it on there.
 
+DFlash (a block-diffusion draft model, `z-lab/Qwen3.5-4B-DFlash`) is not
+implemented: it beats MTP only for a single thinking stream. Measured before
+writing any code, with GenAI running DFlash (draft exported to int4) and the
+plugin running MTP on the same Qwen3.5-4B-int4 IR and OpenVINO build. 8 CPUs,
+greedy, 8 English/Korean/code prompts, 160 tokens, one round on a loaded host.
+tok/s (acceptance) for 1 request thinking / 1 request not thinking, and tok/s
+for 8 concurrent thinking requests including prefill:
+
+| Qwen3.5-4B | stock | patched |
+|---|---|---|
+| plugin, no speculation | 10.7-10.8 / 10.7-10.8 / 47 | 12.0 / 12.0 / 75 |
+| plugin, MTP k=1 | 16.7 (0.82) / 17.0 (0.76) / 48 | 19.5 / 18.9 / 91 |
+| plugin, MTP k=2 | 18.9 (0.68) / 18.3 (0.63) / 49 | 23.1 / 21.7 / 94 |
+| plugin, MTP k=3 | 20.5 (0.62) / 18.5 (0.53) / 42 | 26.1 / 23.5 / 88 |
+| GenAI, no speculation | 11.2-11.3 / 11.3-11.5 / 47 | 12.0 / 12.1 / 68 |
+| GenAI, DFlash k=3 | 20.5 (0.69) / 16.7 (0.47) / 47 | 24.5 / 19.7 / 83 |
+| GenAI, DFlash k=5 | 22.8 (0.55) / 16.0 (0.33) / 41 | 28.3 / 20.2 / 73 |
+| GenAI, DFlash k=7 | 22.9 (0.46) / 15.3 (0.26) / 35 | 30.5 / 20.5 / 62 |
+| GenAI, DFlash k=15 | 18.4 (0.26) / 11.1 (0.13) / 22 | - |
+
+An int8 draft accepted no more (0.68 at k=3, 0.48 at k=7). DFlash accepts
+longer blocks on thinking text, but every rejected token still costs a target
+row, which 8 concurrent requests cannot spare. It also needs a separately
+trained and exported draft per target, while the MTP head ships in the IR.
+Reconsider if a draft reaches MTP's acceptance outside thinking text.
+
 Qwen4-35B-A3B's MTP head differs in three ways, all following GenAI. It
 reads the 8192-wide hyper-connection streams before the final mixer instead
 of the lm_head input; the main model names that node in its
