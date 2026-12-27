@@ -30,6 +30,21 @@ podman run -d --name vllm-server -p 8080:8080 \
 
 `--model` must be a local directory with the IR files (`openvino_model.xml` for text models, `openvino_language_model.xml` for multimodal ones); the image runs with `HF_HUB_OFFLINE=1` and never downloads weights. Mounting `VLLM_OPENVINO_CACHE_DIR` keeps the compiled model across restarts (otherwise every start recompiles, 22 s for a 14 GB IR).
 
+#### Fastest setup for Qwen3.5/3.6
+
+Use the `:patched` image (faster CPU kernels, same output) and the MTP head that ships in the IR. This drafts 2 tokens for up to 8 concurrent requests and none above:
+
+```bash
+podman run -d --name vllm-server -p 8080:8080 \
+  -v ~/models:/models:Z \
+  -v ~/ov-cache:/cache:Z -e VLLM_OPENVINO_CACHE_DIR=/cache \
+  quay.io/joopark/vllm-openvino:patched \
+  --port=8080 --model /models/Qwen3.5-4B-int4-ov \
+  --speculative-config '{"method":"mtp","num_speculative_tokens":2,"num_speculative_tokens_per_batch_size":[[1,8,2],[9,128,0]]}'
+```
+
+On 8 CPUs, drafting 2 tokens takes Qwen3.5-4B-int4 from 12 to 18-23 tok/s for a single stream, depending on the text, and from 75 to 94 at 8 concurrent requests. Gemma-4 E2B and E4B take the same option plus a drafter model, see [Compatibility](#compatibility). On CPUs with AMX `:patched` is untested; use `:latest` there.
+
 ### From source
 
 ```bash
