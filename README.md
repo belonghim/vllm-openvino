@@ -39,11 +39,11 @@ podman run -d --name vllm-server -p 8080:8080 \
   -v ~/models:/models:Z \
   -v ~/ov-cache:/cache:Z -e VLLM_OPENVINO_CACHE_DIR=/cache \
   quay.io/joopark/vllm-openvino:patched \
-  --port=8080 --model /models/Qwen3.5-4B-int4-ov \
+  --port=8080 --model /models/Qwen3.5-4B-int4-ov --max-num-batched-tokens 512 \
   --speculative-config '{"method":"mtp","num_speculative_tokens":2,"num_speculative_tokens_per_batch_size":[[1,8,2],[9,128,0]]}'
 ```
 
-On 8 CPUs, drafting 2 tokens takes Qwen3.5-4B-int4 from 12 to 18-23 tok/s for a single stream, depending on the text, and from 75 to 94 at 8 concurrent requests. Gemma-4 E2B and E4B take the same option plus a drafter model, see [Compatibility](#compatibility). On CPUs with AMX `:patched` is untested; use `:latest` there.
+On 8 CPUs, drafting 2 tokens takes Qwen3.5-4B-int4 from 12 to 18-23 tok/s for a single stream, depending on the text, and from 75 to 94 at 8 concurrent requests. `--max-num-batched-tokens 512` keeps running answers moving while others send long prompts (see [Chunked prefill](#chunked-prefill---max-num-batched-tokens)). Gemma-4 E2B and E4B take the same speculative option plus a drafter model, see [Compatibility](#compatibility). On CPUs with AMX `:patched` is untested; use `:latest` there.
 
 ### From source
 
@@ -122,7 +122,16 @@ The default 2048-token chunk takes about 3 s on CPU, and every running decode st
 | 512 | ~0.9 s | ~15.5 s | ~33 s |
 | 256 | ~0.7 s | ~19–21 s | ~36–42 s |
 
-Use `512` for interactive or streaming workloads that mix long prompts with running generations; `256` starts losing throughput.
+Slower models stall longer. The same load on Qwen3.5 (`:patched`, 2 MTP drafts, two alternated rounds; longest pause of a running answer / mean TTFT of the long prompts / total wall):
+
+| `--max-num-batched-tokens` | Qwen3.5-4B-int4 | Qwen3.5-9B-int4 |
+|---|---|---|
+| 2048 (default) | 13 s / 39 s / 91 s | 20-23 s / 67-69 s / 145-151 s |
+| 1024 | 6.2-6.5 s / 39 s / 88 s | 10-12 s / 66-69 s / 141-153 s |
+| 512 | 3.1-3.2 s / 38 s / 85-87 s | 5.2-5.5 s / 64-67 s / 141-145 s |
+| 256 | 1.6 s / 39 s / 85 s | 2.7 s / 67-69 s / 140-144 s |
+
+Use `512` for interactive or streaming workloads that mix long prompts with running generations. It also leaves more memory for the KV pool (Qwen3.5-9B in 16 GiB: 25k -> 33k tokens). `256` halves the pause again on Qwen3.5 at the same throughput, but loses throughput on Qwen3-1.7B.
 
 ### Sampling
 

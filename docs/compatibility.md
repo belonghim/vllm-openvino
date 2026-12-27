@@ -503,6 +503,20 @@ numerics).
   once fully resident; leaving out the image put the baseline 0.5-0.6 GB low
   on gemma-4-E2B. The warmup also halves first-request latency
   (Qwen3-1.7B 1.51 -> 0.79 s). Startup cost: 26 s on the 26B, 11 s on E2B.
+- The CPU plugin keeps an LRU of executors keyed by input shape, 5000 of each
+  kind by default (`CPU_RUNTIME_CACHE_CAPACITY`). A step's shape is its token
+  count, so serving mixed prompts keeps adding entries after the KV pool is
+  sized: prompts of 1 to 500 tokens, one of each, took 1.19 GiB on
+  Qwen3.5-0.8B, and a second pass over the same lengths nothing. Qwen3.5-9B
+  under mixed load (6 clients, long prompts, chat, images, aborts, MTP, 512
+  tokens a step) in 16 GiB rose from 14.86 GiB at 10 minutes, with the pool
+  filled, to 15.42 at 55. With the loader's 300 it went from 14.87 to 15.02,
+  0.03 of it in the last 10 minutes; neither run had an error or a wrong
+  answer. 300 keeps 0.26 GiB on the same
+  500 lengths (0.47 at 1000, 0.11 at 100), at the same speed on Qwen3.5-0.8B
+  and 9B, Qwen3-1.7B and LFM2.5-8B-A1B (`genai-bench.py`, prefill, decode, 8
+  and 16 concurrent). No cache at all cost about 10% of single-stream decode.
+  `ONEDNN_PRIMITIVE_CACHE_CAPACITY` makes no difference.
 - Hybrid-PA conv/SSM slots come out of the KV pool first: without prefix
   caching `max_num_seqs + 1` plus `1 + k` per drafting request; with prefix
   caching `2 + k` per drafting request. At most `min(max_num_seqs, 8)`
@@ -1297,6 +1311,19 @@ decode. Where the time goes, so tuning effort is not spent in the wrong place:
   | stock | 98-102 | 10.7-10.8 | 51-52 | 68 |
   | #40818 only | 260-269 | 11.6 | 76-79 | 125 |
   | all patches | 286-291 | 11.8-12.1 | 71-75 | 121-126 |
+
+  The kernel also slows a prompt down when others decode. Its work items are
+  ordered by sequence first, and the static partition gives a long prompt's
+  contiguous items to a few threads while the rest get one-token sequences.
+  Each decoding request added about 9% to a prefill step. Iterating the
+  sequences innermost, a one-line change to #40818 (local commit, not pushed),
+  removes it: Qwen3.5-4B, 2.7k-token prompt in 512-token chunks next to 0 / 4 /
+  8 decoding requests, no speculation, 280-288 / 189-199 / 155-165 -> 262-289 /
+  265-274 / 262-269 tok/s; 8 and 16 concurrent decodes unchanged; every
+  smoke-test hash unchanged, Qwen4 included. In the README's chunked prefill
+  load the longest pause at 512 goes 3.1-3.2 -> 2.3 s on 4B and 5.2-5.5 ->
+  4.1 s on 9B. The same reordering of `PagedCausalConv1D` made no clear
+  difference.
 
   With that kernel fixed, a Qwen3.5-0.8B prefill is 1707 ms, of which the
   18 `Swish` ops behind the conv take 303. The transformation leaves

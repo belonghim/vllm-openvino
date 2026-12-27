@@ -635,6 +635,11 @@ class OpenVINOCausalLM(nn.Module):
         if dq_group_size is not None:
             cpu_hint["DYNAMIC_QUANTIZATION_GROUP_SIZE"] = dq_group_size
 
+        # The CPU plugin caches executors per input shape, 5000 of each kind by
+        # default. Nearly every step has a new token count, so on a long-running
+        # server that is GiBs of growth the KV pool sizing does not see.
+        cpu_hint["CPU_RUNTIME_CACHE_CAPACITY"] = 300
+
         core_type = envs.VLLM_OPENVINO_SCHEDULING_CORE_TYPE
         if core_type:
             core_type_enum = getattr(hints.SchedulingCoreType, core_type, None)
