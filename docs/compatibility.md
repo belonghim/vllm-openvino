@@ -1288,6 +1288,16 @@ decode. Where the time goes, so tuning effort is not spent in the wrong place:
   `scripts/build-cpu-plugin.sh` builds it and #40823 into the image's CPU
   plugin (Comparison with OpenVINO GenAI).
 
+  #40818 alone gives Qwen3.5-4B-int4 nearly all of what the patched plugin
+  does (`dev20261222`, `genai-bench.py`, no speculation, two alternated rounds
+  on a loaded host, tok/s):
+
+  | | prefill, 2.2k tokens | 1 | 8 | 16 |
+  |---|---|---|---|---|
+  | stock | 98-102 | 10.7-10.8 | 51-52 | 68 |
+  | #40818 only | 260-269 | 11.6 | 76-79 | 125 |
+  | all patches | 286-291 | 11.8-12.1 | 71-75 | 121-126 |
+
   With that kernel fixed, a Qwen3.5-0.8B prefill is 1707 ms, of which the
   18 `Swish` ops behind the conv take 303. The transformation leaves
   `PagedCausalConv1D -> Unsqueeze -> Swish` on `[tokens, 6144, 1]`, and for a
