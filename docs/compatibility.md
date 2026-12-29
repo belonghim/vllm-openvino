@@ -1535,11 +1535,20 @@ decode. Where the time goes, so tuning effort is not spent in the wrong place:
   | LFM2.5-8B-A1B | 535 -> 624 | 55.7 -> 60.0 | 132 -> 147 | 0.0262 -> 0.0340 | +0.0078 [0.0005, 0.0161] |
   | Qwen4-35B-A3B | 1549 -> 1630 | 22.5 -> 23.8 | 33.4 -> 35.3 | 0.0302 -> 0.0229 | -0.0072 [-0.0208, 0.0026] |
 
-  Group 64 instead of 32 changes nothing on LFM2.5 (0.0334). Its excess is
-  zero in the first table and in a 6144-position run by another user on
-  AVX2-VNNI (0.0365 -> 0.0372, in openvinotoolkit/openvino#40837), where
-  single-stream decode also went 16 -> 24 tok/s. It is a trade, not removed
-  waste: the output changes, most on gemma-4-26B-A4B. Its answers do not get
+  Group 64 instead of 32 changes nothing on LFM2.5 (0.0334). 144 positions
+  are too few to judge the KL; over 14.6k positions (full vocabulary, stateful
+  IR, group 32 against `0`, patched plugin on `dev20261222`; 48 passages of
+  English docs, Python and Korean, and 24 chat answers; 95% bootstrap over
+  passages) the experts cost nothing on LFM2.5 and a little on Qwen4:
+
+  | | KL: dense only -> with experts | excess | on chat answers | log loss of the text |
+  |---|---|---|---|---|
+  | LFM2.5-8B-A1B | 0.1003 -> 0.0981 | -0.0022 [-0.0109, 0.0058] | 0.0048 -> 0.0053 | -0.0007 [-0.0164, 0.0152] |
+  | Qwen4-35B-A3B | 0.0350 -> 0.0370 | +0.0020 [0.0003, 0.0037] | 0.0313 -> 0.0319 | +0.0048 [-0.0007, 0.0102] |
+
+  Another user's 6144 positions of LFM2.5 on AVX2-VNNI agree (0.0365 ->
+  0.0372, in openvinotoolkit/openvino#40837); single-stream decode also went
+  16 -> 24 tok/s there. The output does change, most on gemma-4-26B-A4B. Its answers do not get
   worse: on the first 300 GSM8K test questions (greedy chat, 768 tokens, 8
   concurrent, 32 GiB) it solved 289 with quantization off, 288 with the
   dense layers at the IR's group 64 and 289 with the experts too (one run
