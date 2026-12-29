@@ -43,6 +43,6 @@ ENV PYTHONPATH=/opt/app-root VLLM_CACHE_ROOT=/tmp/vllm HOME=/tmp HF_HOME=/tmp/hf
 # its result is cached; fill the cache for every architecture.
 RUN mkdir /tmp/hf_home && \
     HOME=/root python -c 'from vllm.model_executor.models.registry import ModelRegistry; ModelRegistry.fill_model_info_cache()' && \
-    test -f /tmp/vllm/modelinfos/vllm-model_executor-models-transformers-TransformersForCausalLM.json && \
+    test -f /tmp/vllm/modelinfos/vllm-model_executor-models-transformers-TransformersForCausalLM*.json && \
     chgrp -R 0 . /tmp/vllm && chmod -R g+rwX . /tmp/vllm
 ENTRYPOINT ["vllm", "serve"]

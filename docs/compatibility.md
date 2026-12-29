@@ -147,7 +147,12 @@ Tracked upstream:
   Gemma-4 also on Rust). Main `5c87bb10d` (0.36.0rc1.dev514; includes
   #75728, which removes `vllm/v1/sample` and `vllm/v1/spec_decode`, #75768,
   #63851 and #75415, none of which the plugin uses) passed the full smoke
-  test with every hash unchanged.
+  test with every hash unchanged. Main `e99e178e3` (0.36.0rc1.dev1050;
+  includes #71466's per-layer parallelism groups) passed it with the default
+  frontend, Qwen4 not run, every hash unchanged and at 0.36.0's speed when
+  alternated on the same loaded host. It adds the platform name to the model
+  info cache files (`...-openvino.json`), so the `Containerfile` check that
+  the cache was filled matches both names.
 - [#71224](https://github.com/vllm-project/vllm/pull/71224) (open) hands out
   equal slabs instead of equal blocks: `KVCacheConfig.num_blocks` counts
   slabs, and a group holds `blocks_per_slab` blocks per slab. The plugin's
