@@ -3,16 +3,22 @@
 ## Requirements
 
 - vLLM `0.36.0`
-- OpenVINO `>= 2026.4.1`; the image pins nightly `2027.0.0.dev20261222`
-  (`0dda0d103e0`, see OpenVINO Upgrades in `upgrade-checklist.md`). Every
-  smoke-test output and logprobs hash has stayed the same from `2026.5.0`
-  through it, on the stock wheel, the unpatched control build and the
-  patched CPU plugin (every patch applies unchanged); the current Qwen4 IR
-  gives the same hashes on the stock, control and patched builds (vLLM
-  0.36.0rc1). On `dev20261222` (loaded host) decode and 8-concurrent throughput
-  were within 5% of GenAI on Qwen3-1.7B, Qwen3.5-0.8B (one run) and
-  LFM2.5-8B-A1B (four alternated runs: decode 26.6 against 27.2 tok/s, 8
-  concurrent 75.3 against 78.2).
+- OpenVINO `>= 2026.4.1`; the image pins nightly `2027.0.0.dev20261229`
+  (`16151121f1c`, see OpenVINO Upgrades in `upgrade-checklist.md`). The
+  stock wheel, the unpatched control build and the patched CPU plugin give
+  the same smoke-test output and logprobs hashes, Qwen4 included. The hashes
+  had not changed from `2026.5.0` through `dev20261222`; this nightly changes
+  them on every model with SiLU and not on Gemma-4 (GELU). The cause is the
+  oneDNN update in openvinotoolkit/openvino#40787, a new AVX-512
+  logistic/swish formula: the same nightly built with the previous oneDNN
+  commit gives the old hashes back on all six models tested. Against
+  `dev20261222`, chosen-token logprobs move by 0.01-0.02 on average up to the
+  first different token (max 0.40), and Qwen3-1.7B and Qwen3.5-0.8B diverge
+  only where the top two tokens are within 0.25. Throughput is unchanged. On
+  a loaded host (two runs, plugin / GenAI tok/s) decode is 22.6-22.8 /
+  23.2-24.0 on Qwen3-1.7B, 39.3-39.6 / 40.4-41.8 on Qwen3.5-0.8B and 25.9 /
+  25.6-26.4 on LFM2.5-8B-A1B, 8 concurrent 167-172 / 164-171, 143-149 /
+  147-151 and 70-74 / 74-75.
   `dev20261210` brought the native GroupedMatMul (#39241) that LFM2.5 and
   Qwen4 run on. 2026.5 is the oldest release with the MoE prefill fix
   (#39086) that reads IRs exported with 2026.5 (LFM3)
@@ -1206,7 +1212,7 @@ decode. Where the time goes, so tuning effort is not spent in the wrong place:
   each a GEMV over 0.5 MB of `u4` weights that the plugin splits over all
   threads, one GEMV after another: 8 threads run them only 2.8x faster than
   one (182 against 504 ms). Running several GEMVs at once
-  (openvinotoolkit/openvino#40985, merged, ours, in `PATCHES` until the nightly has it) took the
+  (openvinotoolkit/openvino#40985, merged, ours, in the image from `dev20261229`) took the
   experts to 145-149 ms. On the `dev20261210` pin, against the same patched
   build without it, Qwen4 8-concurrent decode went from 27.6-34.2 to
   32.4-38.4 tok/s (two alternations); the full smoke test and Qwen4 kept

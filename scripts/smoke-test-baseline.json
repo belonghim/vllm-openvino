@@ -1,75 +1,75 @@
 {
   "_meta": {
-    "git_sha": "988ffa1"
+    "git_sha": "e1a9919"
   },
   "Qwen3-1.7B-int4-ov": {
-    "total_ms": 53826,
+    "total_ms": 56385,
     "total_tokens": 1280,
-    "avg_tps": 23.78,
-    "output_sha": "420d0a2c501d1fd9",
-    "logprobs_sha": "603139672fe0ae17"
+    "avg_tps": 22.7,
+    "output_sha": "610dbe4a7938449e",
+    "logprobs_sha": "166d4207e4b04c76"
   },
   "gemma-4-E2B-it-int4-ov": {
-    "total_ms": 54134,
-    "total_tokens": 1106,
-    "avg_tps": 20.43,
+    "total_ms": 58771,
+    "total_tokens": 1112,
+    "avg_tps": 18.92,
     "output_sha": "c0f7950933a501ed",
     "logprobs_sha": "d434d7b22275fa79"
   },
   "LFM3-1.7B-int4-ov": {
-    "total_ms": 48320,
+    "total_ms": 51430,
     "total_tokens": 1280,
-    "avg_tps": 26.49,
-    "output_sha": "758b157b459cd135",
-    "logprobs_sha": "87d3b5e497411d51"
+    "avg_tps": 24.89,
+    "output_sha": "b027a7024da7b667",
+    "logprobs_sha": "8c220d19144d4ea1"
   },
   "Qwen3.5-0.8B-int4-ov": {
-    "total_ms": 21923,
-    "total_tokens": 912,
-    "avg_tps": 41.6,
-    "output_sha": "cd51694aa21133b9",
-    "logprobs_sha": "3d48258e9e0db72b"
+    "total_ms": 25239,
+    "total_tokens": 990,
+    "avg_tps": 39.23,
+    "output_sha": "4679cbb27f7eadc8",
+    "logprobs_sha": "f26b6e89ab136d6c"
   },
   "Qwen3.5-0.8B-int4-ov (--no-enable-prefix-caching --speculative-config={\"method\":\"mtp\",\"num_speculative_tokens\":2})": {
-    "total_ms": 18691,
-    "total_tokens": 974,
-    "avg_tps": 52.11,
-    "output_sha": "4d8d9d4f4b5fc0c2",
-    "logprobs_sha": "68843349fc7935f5"
+    "total_ms": 17898,
+    "total_tokens": 909,
+    "avg_tps": 50.79,
+    "output_sha": "e1422c6494d90759",
+    "logprobs_sha": "cb666300988fc6b6"
   },
   "Qwen2.5-Coder-0.5B-Instruct-int4-ov": {
-    "total_ms": 13498,
-    "total_tokens": 883,
-    "avg_tps": 65.42,
-    "output_sha": "3187c3942d95c3eb",
-    "logprobs_sha": "104fa497d8413e92"
+    "total_ms": 14062,
+    "total_tokens": 909,
+    "avg_tps": 64.64,
+    "output_sha": "ed114ae27b477e4d",
+    "logprobs_sha": "db91ef60541748a5"
   },
   "MiniCPM5-1B-int4-ov": {
-    "total_ms": 27028,
+    "total_ms": 28816,
     "total_tokens": 1280,
-    "avg_tps": 47.36,
-    "output_sha": "0146c33d322eb47f",
-    "logprobs_sha": "5f84f02894753a2a"
+    "avg_tps": 44.42,
+    "output_sha": "2cd09331a4a8c1dd",
+    "logprobs_sha": "ae1eb55adbeb6a4d"
   },
   "LFM2.5-8B-A1B-int4-ov": {
-    "total_ms": 48603,
-    "total_tokens": 1274,
-    "avg_tps": 26.21,
-    "output_sha": "8d05382beda4519a",
-    "logprobs_sha": "61b6e19b90822278"
+    "total_ms": 51287,
+    "total_tokens": 1280,
+    "avg_tps": 24.96,
+    "output_sha": "5c645ba0174984df",
+    "logprobs_sha": "b55d7c5941bc4f24"
   },
   "gemma-4-E2B-it-int4-ov (--speculative-config={\"method\":\"mtp\",\"model\":\"/drafter\",\"num_speculative_tokens\":2})": {
-    "total_ms": 28672,
+    "total_ms": 30297,
     "total_tokens": 1105,
-    "avg_tps": 38.54,
+    "avg_tps": 36.47,
     "output_sha": "f3e5bf7e0989d331",
     "logprobs_sha": "c3c18d0d7b37be14"
   },
   "Qwen4-35B-A3B-int4-ov (--language-model-only --tokenizer-mode=hf)": {
-    "total_ms": 228680,
+    "total_ms": 212440,
     "total_tokens": 1280,
-    "avg_tps": 5.6,
-    "output_sha": "d6b17c2d83d361a6",
-    "logprobs_sha": "971d078d363007f8"
+    "avg_tps": 6.03,
+    "output_sha": "f98640f2c919b4de",
+    "logprobs_sha": "30a5d76b3fd79dde"
   }
 }

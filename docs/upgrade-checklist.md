@@ -146,13 +146,14 @@ Rules:
   when the patch lists do.
 - The plugin is tied to the commit of the wheel's `libopenvino.so`. After an
   `OPENVINO_SPEC` bump rebuild both variants and repeat the two smoke tests;
-  a PR that no longer applies has to be rebased upstream first.
+  patches are applied with a 3-way merge, and a PR that conflicts has to be
+  rebased upstream first.
 - A patch measured on one model still needs the full smoke test: the first
   heads of openvinotoolkit/openvino#41341, made for Qwen4's n-gram table,
   stopped four models with tied embeddings at startup (fixed in `e242d3a2`).
 
 Published tags: the stock nightly image is
-`quay.io/joopark/vllm-openvino:<vllm>-ov<nightly date>` (`0.36.0-ov20261222`)
+`quay.io/joopark/vllm-openvino:<vllm>-ov<nightly date>` (`0.36.0-ov20261229`)
 and the patched one adds `-patched`; `:patched` moves to the newest patched
 image. The image labels `openvino.cpu-plugin.commit` and
 `openvino.cpu-plugin.patches` name the commit and the PR heads. `:latest`
