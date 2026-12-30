@@ -1637,7 +1637,7 @@ decode. Where the time goes, so tuning effort is not spent in the wrong place:
   44.4 to 31.1 ms/tok.
 
   The patched plugin keeps every hash of the stock one there: the full smoke
-  test (`0.35.0-ov20261222`), and Qwen4-35B-A3B on vLLM 0.36.0rc1, with
+  test and Qwen4-35B-A3B (`0.36.0-ov20261229`), with
   `ONEDNN_MAX_CPU_ISA=AVX2` set as well, which caps the oneDNN primitives. The
   GatedDeltaNet and Conv1D patches still pay: Qwen3.5-0.8B prefills 2.2k
   tokens at 264-278 -> 580-584 tok/s and serves 8 concurrent requests at
