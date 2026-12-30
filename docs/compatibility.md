@@ -151,7 +151,9 @@ Tracked upstream:
     `Cannot access accelerator device when none is available` traceback:
     `cleanup_dist_env_and_memory` empties the accelerator cache on every
     platform but `is_cpu()`. It is the last step and the server still exits
-    with 0.
+    with 0. [#79182](https://github.com/vllm-project/vllm/pull/79182) (open,
+    ours) skips it without an accelerator; with it, main `e99e178e3` shuts
+    down without the traceback.
 
   `v0.36.0rc1` (`89a179d97`) does not include #57294: it passed the full
   smoke test on both frontends with every output and logprobs hash
