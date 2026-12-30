@@ -181,10 +181,11 @@ VISION_APISERVER_OVERHEAD_BYTES = GIB_BYTES * 11 // 4
 
 
 class OpenVinoPlatform(Platform):
-    # PlatformEnum.CPU is used because PlatformEnum.OPENVINO does not exist in
-    # vLLM upstream.
-    _enum = PlatformEnum.CPU
-    device_name: str = "openvino"
+    # Not PlatformEnum.CPU: is_cpu() stands for vLLM's own CPU backend and
+    # brings its checks, e.g. AMX for Qwen4 (vllm#57294).
+    _enum = PlatformEnum.OOT
+    # vLLM builds torch.device(f"{device_name}:0") on out-of-tree platforms.
+    device_name: str = "cpu"
     device_type: str = "cpu"
     # Match upstream CpuPlatform; init_distributed_environment() uses gloo too.
     dist_backend: str = "gloo"
@@ -202,6 +203,13 @@ class OpenVinoPlatform(Platform):
     @classmethod
     def inference_mode(cls):
         return torch.inference_mode(mode=True)
+
+    @classmethod
+    def pre_register_and_update(cls, parser=None) -> None:
+        # vLLM's server default is 128 on its CPU backend and 256 elsewhere;
+        # Hybrid-PA reserves conv/SSM state for every request slot.
+        if parser is not None:
+            parser.set_defaults(max_num_seqs=128)
 
     @classmethod
     def import_ir_kernels(cls) -> None:

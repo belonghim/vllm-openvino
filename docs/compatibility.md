@@ -129,16 +129,24 @@ Tracked upstream:
   frontend, every output and logprobs hash unchanged.
 - [#57294](https://github.com/vllm-project/vllm/pull/57294) (main after
   0.36.0rc0, `ece69698e`; not in 0.36.0) adds vLLM's own Qwen4
-  CPU backend, and `Qwen4ExpForConditionalGenerationConfig` now calls its
-  `verify_cpu_config` whenever `current_platform.is_cpu()`. The plugin's
-  platform is `PlatformEnum.CPU`, so Qwen4 fails at startup on any host
-  without AMX ("Qwen4Exp CPU support requires an x86-64 CPU with AMX
-  support"), although the check is about vLLM's QSA kernels, which the
-  plugin does not run. With the check removed from a test image, main
-  `4dbe93475` served the current Qwen4 IR (Qwen4 below).
-  [#75722](https://github.com/vllm-project/vllm/pull/75722) (open, ours)
-  runs the check only on vLLM's `CpuPlatform`; with it, main `4dbe93475`
-  gave the same Qwen4 smoke-test hashes as with the check removed.
+  CPU backend, whose startup check refuses hosts without AMX whenever
+  `current_platform.is_cpu()`. The plugin's platform is therefore
+  `PlatformEnum.OOT`, as vLLM's plugin guide asks, not `PlatformEnum.CPU`:
+  main `e99e178e3` serves Qwen4 unmodified on a host without AMX with the
+  baseline's hashes, and on 0.36.0 the full smoke test keeps every hash and
+  Qwen3.5 and Gemma-4 image requests their text. What the switch changes:
+  - `device_name` is `cpu`, because vLLM builds `torch.device` from it.
+  - vLLM's server default for `max_num_seqs` would be 256; the platform sets
+    the CPU backend's 128 as the CLI default, since Hybrid-PA reserves state
+    per slot. A `--max-num-batched-tokens` below 128 now needs
+    `--max-num-seqs` lowered as well. The offline `LLM` class, which has no
+    CLI, defaults to 8192 batched tokens instead of 4096.
+  - With `--shutdown-timeout`, the EngineCore ends its teardown with a
+    `Cannot access accelerator device when none is available` traceback:
+    `cleanup_dist_env_and_memory` empties the accelerator cache on every
+    platform but `is_cpu()`. It is the last step and the server still exits
+    with 0.
+
   `v0.36.0rc1` (`89a179d97`) does not include #57294: it passed the full
   smoke test on both frontends with every output and logprobs hash
   unchanged, and served the current Qwen4 IR (`--tokenizer-mode=hf`) without
@@ -334,7 +342,7 @@ The 2026-12-17 re-export (optimum-intel `2d0d633`, Transformers 5.27.1; the
 model card asks for OpenVINO `2027.0.0.dev20261217`) names the config
 `qwen4_moe`, which Transformers 5.25.1 cannot parse; vLLM's temporary adapter,
 in 0.36.0, rewrites it to `qwen4_exp` (0.35.0 stops at startup). On main `4dbe93475` with `--tokenizer-mode=hf`
-and #57294's check lifted, the text smoke test passed on `dev20261216` and
+and #57294's check lifted (no longer needed), the text smoke test passed on `dev20261216` and
 `dev20261218` with the same (new) hashes, and on `dev20261216` a greedy
 image request described the image correctly.
 

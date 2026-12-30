@@ -222,9 +222,7 @@ podman push $R:<vllm>-ov<date>-patched && podman push $R:patched
    it). Judge it by the hashes: its tok/s follows how much of the 40 GB of
    weights and n-gram table is already in the page cache (the entry was
    recorded cold on a loaded host, 5.6 tok/s against 13 warm). The IR needs
-   `--tokenizer-mode=hf` (`compatibility.md`, Qwen4). vLLM main also needs
-   #57294's AMX check lifted (`compatibility.md`, Upstream vLLM
-   Compatibility):
+   `--tokenizer-mode=hf` (`compatibility.md`, Qwen4):
 
    ```bash
    SMOKE_MEMORY=32g SMOKE_MODELS="Qwen4-35B-A3B-int4-ov --language-model-only --tokenizer-mode=hf" \
