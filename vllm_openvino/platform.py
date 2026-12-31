@@ -127,6 +127,30 @@ def find_model_ir_path(model_path: str) -> Path | None:
     return ir_path
 
 
+def _fetch_ir(model: str, revision: str | None, token: bool | str | None,
+              cache_dir: str | None) -> str:
+    """Local directory of an IR: `model` itself, or the downloaded snapshot of
+    a Hugging Face repository."""
+    if Path(model).is_dir():
+        return model
+    from huggingface_hub import snapshot_download
+
+    kwargs = {"revision": revision, "token": token, "cache_dir": cache_dir}
+    # The graphs first: a repository without an IR stops before its weights.
+    path = snapshot_download(model, allow_patterns="openvino_*.xml", **kwargs)
+    if find_model_ir_path(path) is None:
+        raise ValueError(
+            f"{model} has no OpenVINO IR (openvino_model.xml or "
+            "openvino_language_model.xml). The OpenVINO backend serves "
+            "pre-exported IRs only: pick one from "
+            "https://huggingface.co/OpenVINO (e.g. "
+            "OpenVINO/Qwen3-1.7B-int4-ov) or export the model with "
+            "optimum-intel.")
+    logger.info("[OV-PLATFORM] Fetching %s from the Hugging Face Hub "
+                "(skipped if cached).", model)
+    return snapshot_download(model, **kwargs)
+
+
 _VARIABLE_ID_RE = re.compile(rb'variable_id="([^"]*)"')
 
 
@@ -330,6 +354,21 @@ class OpenVinoPlatform(Platform):
                 "fallback to the eager mode.")
             model_config.enforce_eager = True
 
+        speculative_config = vllm_config.speculative_config
+        cache_dir = vllm_config.load_config.download_dir
+        model_id = model_config.model
+        model_config.model = _fetch_ir(
+            model_id, model_config.revision, model_config.hf_token, cache_dir)
+        if model_config.tokenizer == model_id:
+            model_config.tokenizer = model_config.model
+        if speculative_config is not None and speculative_config.method == "mtp":
+            # The model's own MTP head, or a Gemma-4 drafter.
+            speculative_config.model = (
+                model_config.model
+                if speculative_config.model in (None, model_id) else
+                _fetch_ir(speculative_config.model, speculative_config.revision,
+                          model_config.hf_token, cache_dir))
+
         cache_config = vllm_config.cache_config
         hybrid_pa = False
         traits = _ir_serving_traits(model_config.model)
@@ -347,7 +386,6 @@ class OpenVinoPlatform(Platform):
                     "[OV-PLATFORM] Hybrid Mamba/attention model detected: "
                     "using the Hybrid-PA path.")
 
-        speculative_config = vllm_config.speculative_config
         if (speculative_config is not None
                 and speculative_config.method not in ("ngram", "mtp")):
             raise ValueError(

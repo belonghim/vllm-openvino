@@ -38,11 +38,11 @@ ENV VIRTUAL_ENV=/opt/vllm-env
 ENV PATH="$VIRTUAL_ENV/bin:$PATH"
 WORKDIR /opt/app-root
 COPY vllm_openvino ./vllm_openvino
-ENV PYTHONPATH=/opt/app-root VLLM_CACHE_ROOT=/tmp/vllm HOME=/tmp HF_HOME=/tmp/hf_home HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 TORCH_COMPILE_DISABLE=1 OMP_WAIT_POLICY=PASSIVE
+ENV PYTHONPATH=/opt/app-root VLLM_CACHE_ROOT=/tmp/vllm HOME=/tmp HF_HOME=/tmp/hf_home TORCH_COMPILE_DISABLE=1 OMP_WAIT_POLICY=PASSIVE
 # vLLM inspects the model class in a subprocess on every start (5 s) unless
 # its result is cached; fill the cache for every architecture.
 RUN mkdir /tmp/hf_home && \
     HOME=/root python -c 'from vllm.model_executor.models.registry import ModelRegistry; ModelRegistry.fill_model_info_cache()' && \
     test -f /tmp/vllm/modelinfos/vllm-model_executor-models-transformers-TransformersForCausalLM*.json && \
-    chgrp -R 0 . /tmp/vllm && chmod -R g+rwX . /tmp/vllm
+    chgrp -R 0 . /tmp/vllm /tmp/hf_home && chmod -R g+rwX . /tmp/vllm /tmp/hf_home
 ENTRYPOINT ["vllm", "serve"]

@@ -115,5 +115,5 @@ podman run --replace -d --name vllm-server -p 8080:8080 --cpus=8 --memory=16g \
 - **KV 풀은 VmRSS가 아니라 EngineCore anon RSS로 산정한다** — VmRSS에는 회수 가능한 mmap 가중치가 들어 있다. 측정 전 warmup이 실제 최대 prefill(+더미 이미지)을 돌려야 baseline이 맞다. warmup을 줄이면 풀이 커져 가득 찼을 때 OOM이 난다.
 - **Gemma-4 PA 입력은 rank를 유지해 넣는다** — `per_layer_inputs` `[tokens, 1, layers, hidden]`, `token_type_ids` `[tokens, 1]`. 빠지면 sliding-window 레이어에서 `Eltwise ... dim index: 0 mismatch`.
 - **비전 merger에는 `hidden_states`, `attention_mask`, `rotary_pos_emb` 세 입력을 모두 넘긴다** — 하나만 넘기면 SDPA shape 불일치.
-- **HuggingFace 원본은 로딩하지 않는다** — OpenVINO IR만 지원한다. IR 파일명과 모델별 mm 입력 키는 `docs/compatibility.md`의 Model Files 참조.
+- **HuggingFace 원본은 로딩하지 않는다** — OpenVINO IR만 지원한다. `--model`이 HF 저장소 이름이면 `check_and_update_config`가 IR을 내려받아 `model_config.model`을 로컬 경로로 바꾼다(그 뒤 코드는 모두 로컬 디렉터리를 전제한다). IR 파일명과 모델별 mm 입력 키는 `docs/compatibility.md`의 Model Files 참조.
 - **미지원**: GPU 디바이스, Pin memory, LoRA, TP·PP. 멀티소켓은 이득이 작으니 한 소켓 cpuset에 바인딩한다(README CPU placement).

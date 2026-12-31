@@ -6,7 +6,7 @@
 
 An OpenVINO backend for vLLM: vLLM's scheduler and OpenAI-compatible API server run OpenVINO IR models on Intel CPUs. On the same IR and 8 CPUs it decodes as fast as OpenVINO Model Server 2026.5.1 and prefills about 1.2x (Qwen3-1.7B) to 1.35x (LFM2.5-8B-A1B) faster; OVMS batches only as many requests as it has CPUs until `OVMS_GRAPH_QUEUE_MAX_SIZE` is raised in its `graph.pbtxt`, the plugin needs no setting. Against llama.cpp (Q4_0) it prefills 2.2-2.4x and serves 16 concurrent requests 1.4-1.5x faster on Qwen3-1.7B, but llama.cpp decodes a single stream faster on all three models measured (7-25%, depending on model and image); `VLLM_OPENVINO_LM_HEAD_INT4=1` makes up for about half of that or more. Against vLLM's own CPU image on the same version (0.36.0, Qwen3-1.7B, 4-bit weights, no AMX) it starts in 23 s instead of 95, decodes 1.4-1.5x and prefills 2.8-3x faster, serves 8 concurrent requests 1.8-2x faster and uses 3.7 instead of 8.8 GiB. See `docs/compatibility.md` ("Comparison with OVMS and vLLM's CPU Backend", "Comparison with llama.cpp").
 
-Models must be pre-exported to OpenVINO IR with [optimum-intel](https://github.com/huggingface/optimum-intel). Only the OpenVINO CPU device is supported.
+Models must be OpenVINO IRs: published ones or your own export with [optimum-intel](https://github.com/huggingface/optimum-intel). Only the OpenVINO CPU device is supported.
 
 ## Requirements
 
@@ -16,6 +16,15 @@ Models must be pre-exported to OpenVINO IR with [optimum-intel](https://github.c
 ## Installation
 
 ### Container
+
+```bash
+podman run -p 8080:8080 -v vllm-hf:/tmp/hf_home \
+  quay.io/joopark/vllm-openvino --model OpenVINO/Qwen3-1.7B-int4-ov --port=8080
+```
+
+`--model` takes a Hugging Face repository with an OpenVINO IR ([OpenVINO's](https://huggingface.co/OpenVINO) are ready to use) or a local directory. The volume keeps downloads across containers; set `HF_TOKEN` for gated repositories. Original checkpoints such as `Qwen/Qwen3-1.7B` are rejected before their weights are downloaded.
+
+To build the image and serve a local directory:
 
 ```bash
 podman build -f Containerfile --label org.opencontainers.image.revision=$(git rev-parse --short HEAD) \
@@ -28,7 +37,7 @@ podman run -d --name vllm-server -p 8080:8080 \
   --port=8080 --model /models/<model_dir>
 ```
 
-`--model` must be a local directory with the IR files (`openvino_model.xml` for text models, `openvino_language_model.xml` for multimodal ones); the image runs with `HF_HUB_OFFLINE=1` and never downloads weights. Mounting `VLLM_OPENVINO_CACHE_DIR` keeps the compiled model across restarts (otherwise every start recompiles, 22 s for a 14 GB IR).
+A local directory needs the IR files (`openvino_model.xml` for text models, `openvino_language_model.xml` for multimodal ones) and starts without network access. To serve a repository from the cache without network access, set `HF_HUB_OFFLINE=1`. Mounting `VLLM_OPENVINO_CACHE_DIR` keeps the compiled model across restarts (otherwise every start recompiles, 22 s for a 14 GB IR).
 
 `:latest` (also `:patched`) carries OpenVINO CPU kernels that are still in review upstream: Qwen3.5 prefills 2.8-4.5x faster, and the output is the same on every model tested. It is untested on CPUs with AMX; use `:stock`, the unmodified OpenVINO nightly, there.
 
