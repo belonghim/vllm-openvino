@@ -15,6 +15,7 @@ if TYPE_CHECKING:
     VLLM_OPENVINO_DYNAMIC_QUANTIZATION_GROUP_SIZE: int | None = None
     VLLM_OPENVINO_LM_HEAD_INT4: bool = False
     VLLM_OPENVINO_LA_CACHE_INTERVAL_MULTIPLIER: int = 8
+    VLLM_OPENVINO_AUTO_MTP: bool = True
     VLLM_OPENVINO_MTP_DRAFT_VOCAB: int = 32768
     VLLM_OPENVINO_MTP_DRAFT_CHARS: str = "가-힣"
     VLLM_OPENVINO_CACHE_DIR: str | None = None
@@ -139,6 +140,11 @@ environment_variables: dict[str, Callable[[], Any]] = {
     # checkpoint memory.
     "VLLM_OPENVINO_LA_CACHE_INTERVAL_MULTIPLIER":
     lambda: _env_int("VLLM_OPENVINO_LA_CACHE_INTERVAL_MULTIPLIER", "8"),
+
+    # Draft with the IR's own MTP head when no --speculative-config is given
+    # (dense Qwen3.5/3.6). 0 = off.
+    "VLLM_OPENVINO_AUTO_MTP":
+    lambda: _env_bool("VLLM_OPENVINO_AUTO_MTP", "1"),
 
     # MTP drafting: the draft lm_head keeps only token ids below this value
     # (a sliced copy of the compressed weight), since reading the whole

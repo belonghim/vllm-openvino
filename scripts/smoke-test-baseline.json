@@ -23,7 +23,7 @@
     "output_sha": "b027a7024da7b667",
     "logprobs_sha": "8c220d19144d4ea1"
   },
-  "Qwen3.5-0.8B-int4-ov": {
+  "Qwen3.5-0.8B-int4-ov (VLLM_OPENVINO_AUTO_MTP=0)": {
     "total_ms": 25239,
     "total_tokens": 990,
     "avg_tps": 39.23,

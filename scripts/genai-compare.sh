@@ -50,6 +50,7 @@ for model in "${MODELS[@]}"; do
 
   podman run --replace -d --name "$NAME" -p 8080:8080 --cpus=8 --memory=16g \
     -v "$PROJECT_ROOT/vllm_openvino:/opt/app-root/vllm_openvino:Z" -v "$dir:/models:Z" \
+    -e VLLM_OPENVINO_AUTO_MTP=0 \
     "$IMAGE" --port=8080 --model /models --max-model-len 4096 "${spec[@]}" >/dev/null
   for _ in $(seq 1 120); do
     curl -sf http://127.0.0.1:8080/health >/dev/null && break

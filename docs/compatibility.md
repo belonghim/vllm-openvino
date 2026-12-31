@@ -940,6 +940,27 @@ The rest of the gap to no speculation at 16 is the catch-up on Qwen3.5.
 On Qwen4 (vLLM 0.36.0rc1, one run) k=2 still beat no drafts at 4 requests
 (17.3 against 15.5 tok/s) and tied at 8, so keep it on there.
 
+**On by default** (`VLLM_OPENVINO_AUTO_MTP`): without `--speculative-config`
+`check_and_update_config` drafts with the IR's MTP head, 2 tokens up to 4
+scheduled requests, 1 up to 8 and none above. Against
+`VLLM_OPENVINO_AUTO_MTP=0`, vLLM 0.36.0, `dev20261229`, 16 GiB, greedy, 128
+tokens, English/Korean/code chat prompts, two alternated rounds on a loaded
+host, tok/s:
+
+| off -> on | 1 | 4 | 8 | 16 |
+|---|---|---|---|---|
+| Qwen3.5-4B, patched | 9.7-11.5 -> 16.4-18.7 | 32-41 -> 46-50 | 57-71 -> 74-82 | 96-116 -> 98-102 |
+| Qwen3.5-4B, stock | 9.9-10.0 -> 14.5-15.7 | 29-31 -> 32-34 | 44-47 -> 47-49 | 58-63 -> 60 |
+| Qwen3.5-0.8B, patched | 43-44 -> 57-60 | 145-151 -> 148-155 | 252-261 -> 243-258 | 375-395 -> 343 |
+| Qwen3.5-0.8B, stock | 39-40 -> 44-46 | 103-104 -> 91-93 | 137-143 -> 132-138 | 184-189 -> 171-178 |
+
+It stays off on MoE models (small gain above; Qwen4 with it does not start in
+32 GiB) and when the estimated pool is below 2 GiB (half the weights on larger
+models) plus one `--max-model-len` request at 0.12 MiB a token. MTP takes 1.6
+GiB of the pool on 4B and 1.9 on 9B, and without this rule 0.8B in 6 GiB, 2B
+in 8 and 4B in 10, which serve without MTP, did not start. The EngineCore runs
+the hook again after loading, so the decision is stored in the cache config.
+
 DFlash (a block-diffusion draft model, `z-lab/Qwen3.5-4B-DFlash`) is not
 implemented: it beats MTP only for a single thinking stream. Measured before
 writing any code, with GenAI running DFlash (draft exported to int4) and the

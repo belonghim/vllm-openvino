@@ -40,7 +40,7 @@ MODELS=(
   # Drafter without a KV cache, reading the main model's blocks.
   "gemma-4-E2B-it-int4-ov --speculative-config={\"method\":\"mtp\",\"model\":\"/drafter\",\"num_speculative_tokens\":2}"
   "LFM3-1.7B-int4-ov"
-  "Qwen3.5-0.8B-int4-ov"
+  "Qwen3.5-0.8B-int4-ov VLLM_OPENVINO_AUTO_MTP=0"
   # Hybrid-PA without block checkpoints: per-request state slots, draft slots.
   "Qwen3.5-0.8B-int4-ov --no-enable-prefix-caching --speculative-config={\"method\":\"mtp\",\"num_speculative_tokens\":2}"
   "Qwen2.5-Coder-0.5B-Instruct-int4-ov"
@@ -354,7 +354,8 @@ PYEOF
 
 # Hybrid-PA waves next to drafts: two identical prompts in one step make the
 # second hit blocks the first fills in that step (split into waves) while an
-# MTP request drafts; this once crashed the engine with an IndexError.
+# MTP request drafts; this once crashed the engine with an IndexError. No
+# --speculative-config: the platform turns MTP on by itself.
 run_spec_prefix_check() {
   local model_dir="$MODEL_BASE/Qwen3.5-0.8B-int4-ov"
   [[ -d "$model_dir" ]] || { echo "  SKIP: model dir not found: $model_dir"; return 0; }
@@ -366,8 +367,7 @@ run_spec_prefix_check() {
     -v "$PROJECT_ROOT/vllm_openvino:/opt/app-root/vllm_openvino:Z" \
     -v "$model_dir:/models:Z" \
     "${SMOKE_ENV_ARGS[@]}" \
-    "$IMAGE" --port=8080 --model /models --max-model-len 4096 \
-    --speculative-config '{"method":"mtp","num_speculative_tokens":2}' >/dev/null
+    "$IMAGE" --port=8080 --model /models --max-model-len 4096 >/dev/null
   wait_ready || return 1
   python3 - "$API_URL" <<'PYEOF'
 import concurrent.futures as cf, json, re, sys, time, urllib.request

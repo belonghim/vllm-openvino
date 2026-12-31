@@ -115,6 +115,31 @@ def auto_kv_cache_bytes(resident_bytes: int, model_config) -> int:
     return max(KV_CACHE_MIN_BYTES, budget)
 
 
+def _auto_mtp(model_config, pool_bytes: int) -> bool:
+    """Whether to draft with the IR's own MTP head unasked."""
+    # MoE models gain little from drafts (docs/compatibility.md, MTP
+    # Speculative Decoding).
+    if (not envs.VLLM_OPENVINO_AUTO_MTP or model_config.is_moe
+            or not (Path(model_config.model)
+                    / "openvino_mtp_model.xml").exists()):
+        return False
+    # The pool must still hold a full-length request next to MTP's share.
+    needed = (max(AUTO_MTP_BYTES, model_weights_bytes(model_config.model) // 2)
+              + model_config.max_model_len * AUTO_MTP_BYTES_PER_TOKEN)
+    if pool_bytes < needed:
+        logger.info(
+            "[OV-PLATFORM] Not drafting with the model's MTP head: it needs "
+            "an estimated KV pool of %s, this one is %s. Raise the memory "
+            "limit, or force it with --speculative-config.",
+            format_memory_size(needed), format_memory_size(pool_bytes))
+        return False
+    logger.info(
+        "[OV-PLATFORM] Drafting with the model's MTP head (up to 2 tokens, "
+        "none above 8 concurrent requests); VLLM_OPENVINO_AUTO_MTP=0 turns "
+        "it off.")
+    return True
+
+
 def find_model_ir_path(model_path: str) -> Path | None:
     model_dir = Path(model_path)
     if not model_dir.is_dir():
@@ -202,6 +227,12 @@ CONTAINER_RUNTIME_BASELINE_BYTES = 3 * GIB_BYTES // 2  # python/torch/vLLM resid
 # images disabled (262k-token vocab), 2.1-2.7 GiB vision.
 APISERVER_OVERHEAD_BYTES = GIB_BYTES * 3 // 2
 VISION_APISERVER_OVERHEAD_BYTES = GIB_BYTES * 11 // 4
+# Drafts by scheduled requests; the last count holds beyond its range.
+AUTO_MTP_SCHEDULE = [(1, 4, 2), (5, 8, 1), (9, 128, 0)]
+# What MTP takes from the pool (its KV layer, draft state slots and prefill
+# buffers): 1.6 GiB on Qwen3.5-4B, 1.9 on 9B. A token of either costs 0.12 MiB.
+AUTO_MTP_BYTES = 2 * GIB_BYTES
+AUTO_MTP_BYTES_PER_TOKEN = GIB_BYTES // 8192
 
 
 class OpenVinoPlatform(Platform):
@@ -465,6 +496,22 @@ class OpenVinoPlatform(Platform):
             cache_config.openvino_kvcache_space_bytes = (  # type: ignore
                 _fit_kv_cache_to_memory_limit(
                     int(kv_cache_space * GIB_BYTES), model_config))
+
+        # Decided once: the EngineCore runs this hook again after loading.
+        if not hasattr(cache_config, "openvino_auto_mtp"):
+            cache_config.openvino_auto_mtp = (  # type: ignore
+                speculative_config is None and hybrid_pa
+                and _auto_mtp(model_config,
+                              cache_config.openvino_kvcache_space_bytes))
+            if cache_config.openvino_auto_mtp:
+                from vllm.config import SpeculativeConfig
+
+                vllm_config.speculative_config = SpeculativeConfig(
+                    method="mtp",
+                    num_speculative_tokens=2,
+                    num_speculative_tokens_per_batch_size=AUTO_MTP_SCHEDULE,
+                    target_model_config=model_config,
+                    target_parallel_config=parallel_config)
 
         # Disable torch compilation — OpenVINO compiles its own models
         from vllm.config import CompilationMode
