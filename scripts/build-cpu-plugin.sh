@@ -26,7 +26,7 @@ ONEDNN_PATCHES=(
   "354 4464a217df800635683a81a1344e56f3d361f90c"  # dynamic quantization: weights prefetch distance
 )
 
-IMAGE="${IMAGE:-quay.io/joopark/vllm-openvino}"
+IMAGE="${IMAGE:-quay.io/joopark/vllm-openvino:stock}"
 TAG="${TAG:-localhost/vllm-openvino:cpu-patched}"
 OV_SRC="${OV_SRC:-$HOME/prj/upstream/openvino}"
 WORK="${WORK:-$HOME/.cache/vllm-openvino-cpu-plugin}"

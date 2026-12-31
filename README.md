@@ -19,7 +19,7 @@ Models must be pre-exported to OpenVINO IR with [optimum-intel](https://github.c
 
 ```bash
 podman build -f Containerfile --label org.opencontainers.image.revision=$(git rev-parse --short HEAD) \
-  -t quay.io/joopark/vllm-openvino .
+  -t quay.io/joopark/vllm-openvino:stock .
 
 podman run -d --name vllm-server -p 8080:8080 \
   -v ~/models:/models:Z \
@@ -30,20 +30,22 @@ podman run -d --name vllm-server -p 8080:8080 \
 
 `--model` must be a local directory with the IR files (`openvino_model.xml` for text models, `openvino_language_model.xml` for multimodal ones); the image runs with `HF_HUB_OFFLINE=1` and never downloads weights. Mounting `VLLM_OPENVINO_CACHE_DIR` keeps the compiled model across restarts (otherwise every start recompiles, 22 s for a 14 GB IR).
 
+`:latest` (also `:patched`) carries OpenVINO CPU kernels that are still in review upstream: Qwen3.5 prefills 2.8-4.5x faster, and the output is the same on every model tested. It is untested on CPUs with AMX; use `:stock`, the unmodified OpenVINO nightly, there.
+
 #### Fastest setup for Qwen3.5/3.6
 
-Use the `:patched` image (faster CPU kernels, same output) and the MTP head that ships in the IR. This drafts 2 tokens for up to 8 concurrent requests and none above:
+Turn on the MTP head that ships in the IR. This drafts 2 tokens for up to 8 concurrent requests and none above:
 
 ```bash
 podman run -d --name vllm-server -p 8080:8080 \
   -v ~/models:/models:Z \
   -v ~/ov-cache:/cache:Z -e VLLM_OPENVINO_CACHE_DIR=/cache \
-  quay.io/joopark/vllm-openvino:patched \
+  quay.io/joopark/vllm-openvino \
   --port=8080 --model /models/Qwen3.5-4B-int4-ov --max-num-batched-tokens 512 \
   --speculative-config '{"method":"mtp","num_speculative_tokens":2,"num_speculative_tokens_per_batch_size":[[1,8,2],[9,128,0]]}'
 ```
 
-On 8 CPUs, drafting 2 tokens takes Qwen3.5-4B-int4 from 12 to 18-23 tok/s for a single stream, depending on the text, and from 75 to 94 at 8 concurrent requests. `--max-num-batched-tokens 512` keeps running answers moving while others send long prompts (see [Chunked prefill](#chunked-prefill---max-num-batched-tokens)). Gemma-4 E2B and E4B take the same speculative option plus a drafter model, see [Compatibility](#compatibility). On CPUs with AMX `:patched` is untested; use `:latest` there.
+On 8 CPUs, drafting 2 tokens takes Qwen3.5-4B-int4 from 12 to 18-23 tok/s for a single stream, depending on the text, and from 75 to 94 at 8 concurrent requests. `--max-num-batched-tokens 512` keeps running answers moving while others send long prompts (see [Chunked prefill](#chunked-prefill---max-num-batched-tokens)). Gemma-4 E2B and E4B take the same speculative option plus a drafter model, see [Compatibility](#compatibility).
 
 ### From source
 
@@ -83,7 +85,7 @@ Measured on a Ryzen 9 7900 (no AMX) with an 8-CPU quota and int4 IRs; details in
 - **Single-stream decode is memory-bandwidth bound** and needs only about 4 CPUs. int4 IRs are the fastest format because they read the fewest bytes.
 - **Batch serving is compute bound.** Dense models scale almost linearly to 8-16 concurrent requests and gain 15-30% more from 32 to 128 (Qwen3-1.7B: 29 tok/s at 1, 358 at 16, 506 at 32, 580 at 128). Give batch serving more CPUs; MoE models scale worse.
 - **Prefill is compute bound** (Qwen3-1.7B ~840 tok/s at 1k tokens, 403 at 17.5k) and 2.2x slower on AVX2-only CPUs, where single-stream decode is unchanged.
-- **Hybrid-PA prefill and batched decode are bound by OpenVINO's CPU GatedDeltaNet kernel** on Qwen3.5 (62-75% of a 1.9k-token prefill, 46-62% of 16-concurrent decode), not by the matmuls. openvinotoolkit/openvino#40818 and #40823 (open) make that prefill 2.8-4.5x and the decode 1.7-2.2x faster with unchanged output. `./scripts/build-cpu-plugin.sh` builds both, with #40984 (open; Qwen4 sparse-attention prefill), #41341 (open; Qwen4's n-gram table: 0.6 GB less anonymous memory, fewer page faults) and openvinotoolkit/oneDNN#354 (removes the lm_head decode cost of dynamic quantization group 64), into the image's CPU plugin, published as `quay.io/joopark/vllm-openvino:patched` (every smoke-test hash unchanged on AVX-512 and on emulated AVX2, untested on AMX, so `:latest` stays on the stock nightly; on CPUs without AMX prefer `:patched`): against OpenVINO GenAI on the stock nightly, Qwen3.5-0.8B prefills at 1552 against 350 tok/s and serves 8 concurrent requests at 323 against 195; Qwen4-35B-A3B prefill goes 87 -> 214 tok/s. Dense models stay at parity with GenAI. With MTP drafts the plugin is ahead on the stock nightly too: Qwen3.5-2B decodes at 30.4-30.5 against GenAI's 24.9-25.9 tok/s at k=1 and 32.5-32.9 against 23.7-24.3 at k=2, because its draft lm_head covers 39.5k tokens instead of 248k (`MTP=k ./scripts/genai-compare.sh`).
+- **Hybrid-PA prefill and batched decode are bound by OpenVINO's CPU GatedDeltaNet kernel** on Qwen3.5 (62-75% of a 1.9k-token prefill, 46-62% of 16-concurrent decode), not by the matmuls. openvinotoolkit/openvino#40818 and #40823 (open) make that prefill 2.8-4.5x and the decode 1.7-2.2x faster with unchanged output. `./scripts/build-cpu-plugin.sh` builds both, with #40984 (open; Qwen4 sparse-attention prefill), #41341 (open; Qwen4's n-gram table: 0.6 GB less anonymous memory, fewer page faults) and openvinotoolkit/oneDNN#354 (removes the lm_head decode cost of dynamic quantization group 64), into the image's CPU plugin, published as `quay.io/joopark/vllm-openvino:latest` and `:patched` (every smoke-test hash unchanged on AVX-512 and on emulated AVX2, untested on AMX, where `:stock`, the unmodified nightly, is the safe choice): against OpenVINO GenAI on the stock nightly, Qwen3.5-0.8B prefills at 1552 against 350 tok/s and serves 8 concurrent requests at 323 against 195; Qwen4-35B-A3B prefill goes 87 -> 214 tok/s. Dense models stay at parity with GenAI. With MTP drafts the plugin is ahead on the stock nightly too: Qwen3.5-2B decodes at 30.4-30.5 against GenAI's 24.9-25.9 tok/s at k=1 and 32.5-32.9 against 23.7-24.3 at k=2, because its draft lm_head covers 39.5k tokens instead of 248k (`MTP=k ./scripts/genai-compare.sh`).
 - **A repeated context costs only its new tokens.** Prefix caching is on by default (OpenVINO GenAI's is off): a question appended to a served 2k-token context gets its first token in 74-101 ms on Qwen3-1.7B (3.2 s on GenAI's defaults) and in 197 ms on Qwen3.5-0.8B (2.6-2.8 s on GenAI with prefix caching on). Async scheduling is always off, because with the inline worker it only delivered every token one step late.
 - Other OpenVINO CPU properties were best at their defaults, apart from the dynamic quantization group size, which the plugin sets to 64 except on MoE models. Keep the KV cache at `u8`: it is the fastest and stayed within 0.007-0.016 nats of `bf16`.
 

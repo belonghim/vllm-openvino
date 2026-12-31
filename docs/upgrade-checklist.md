@@ -154,19 +154,21 @@ Rules:
 
 Published tags: the stock nightly image is
 `quay.io/joopark/vllm-openvino:<vllm>-ov<nightly date>` (`0.36.0-ov20261229`)
-and the patched one adds `-patched`; `:patched` moves to the newest patched
-image. The image labels `openvino.cpu-plugin.commit` and
-`openvino.cpu-plugin.patches` name the commit and the PR heads. `:latest`
-stays on the stock nightly until the patched image has also passed the
-smoke test on an AMX host, which we do not have. AVX2 passed emulated: run the
+and the patched one adds `-patched`. `:stock` moves to the newest stock image,
+`:latest` and `:patched` to the newest patched one: the stock nightly prefills
+Qwen3.5 slower than vLLM's own CPU image. The image labels `openvino.cpu-plugin.commit` and
+`openvino.cpu-plugin.patches` name the commit and the PR heads. The
+patched image is untested on AMX, for lack of a host, and the README sends
+AMX users to `:stock`. AVX2 passed emulated: run the
 smoke test on both images with
 `SMOKE_ENV="OV_CPU_MAX_ISA=AVX2 ONEDNN_MAX_CPU_ISA=AVX2"` and compare their
 hashes with each other, not with the baseline.
 
 ```bash
 R=quay.io/joopark/vllm-openvino
-podman tag localhost/vllm-openvino:cpu-patched $R:<vllm>-ov<date>-patched $R:patched
-podman push $R:<vllm>-ov<date>-patched && podman push $R:patched
+podman tag <stock image> $R:<vllm>-ov<date> $R:stock
+podman tag localhost/vllm-openvino:cpu-patched $R:<vllm>-ov<date>-patched $R:patched $R:latest
+for t in <vllm>-ov<date> stock <vllm>-ov<date>-patched patched latest; do podman push $R:$t; done
 ```
 
 ## Validation

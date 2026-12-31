@@ -1723,7 +1723,7 @@ output and logprobs hash is again unchanged, and Qwen4-35B-A3B gave the same
 text and logprobs as on the nightly for an English, a Korean and a
 2.2k-token prompt. Same workload as above, patched plugin image against
 GenAI on the stock nightly (`IMAGE=localhost/vllm-openvino:cpu-patched
-GENAI_IMAGE=quay.io/joopark/vllm-openvino`), tok/s:
+GENAI_IMAGE=quay.io/joopark/vllm-openvino:stock`), tok/s:
 
 | | prefill | decode | c8 |
 |---|---|---|---|

@@ -11,9 +11,10 @@
 # few percent as a tie.
 set -euo pipefail
 
+# GenAI runs on the stock nightly: the default image carries a patched CPU
+# plugin. Set GENAI_IMAGE too when IMAGE is another patched image.
+GENAI_IMAGE="${GENAI_IMAGE:-${IMAGE:-quay.io/joopark/vllm-openvino:stock}}"
 IMAGE="${IMAGE:-quay.io/joopark/vllm-openvino}"
-# GenAI runs on the stock nightly when IMAGE carries a patched CPU plugin.
-GENAI_IMAGE="${GENAI_IMAGE:-$IMAGE}"
 MODEL_BASE="${MODEL_BASE:-$HOME/hf/OpenVINO}"
 # GenAI's SchedulerConfig default is off; 1 gives it the plugin's default.
 GENAI_PREFIX_CACHING="${GENAI_PREFIX_CACHING:-1}"
