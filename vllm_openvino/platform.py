@@ -123,9 +123,13 @@ def _auto_mtp(model_config, pool_bytes: int) -> bool:
             or not (Path(model_config.model)
                     / "openvino_mtp_model.xml").exists()):
         return False
-    # The pool must still hold a full-length request next to MTP's share.
+    # The pool must still hold a full-length request next to MTP's share. An
+    # auto length shrinks with the pool: leave it AUTO_MTP_MIN_TOKENS.
+    tokens = model_config.max_model_len
+    if model_config.original_max_model_len == -1:
+        tokens = min(tokens, AUTO_MTP_MIN_TOKENS)
     needed = (max(AUTO_MTP_BYTES, model_weights_bytes(model_config.model) // 2)
-              + model_config.max_model_len * AUTO_MTP_BYTES_PER_TOKEN)
+              + tokens * AUTO_MTP_BYTES_PER_TOKEN)
     if pool_bytes < needed:
         logger.info(
             "[OV-PLATFORM] Not drafting with the model's MTP head: it needs "
@@ -233,6 +237,7 @@ AUTO_MTP_SCHEDULE = [(1, 4, 2), (5, 8, 1), (9, 128, 0)]
 # buffers): 1.6 GiB on Qwen3.5-4B, 1.9 on 9B. A token of either costs 0.12 MiB.
 AUTO_MTP_BYTES = 2 * GIB_BYTES
 AUTO_MTP_BYTES_PER_TOKEN = GIB_BYTES // 8192
+AUTO_MTP_MIN_TOKENS = 4096
 
 
 class OpenVinoPlatform(Platform):
@@ -263,8 +268,10 @@ class OpenVinoPlatform(Platform):
     def pre_register_and_update(cls, parser=None) -> None:
         # vLLM's server default is 128 on its CPU backend and 256 elsewhere;
         # Hybrid-PA reserves conv/SSM state for every request slot.
+        # -1 ("auto") shortens a model's context when a request of that length
+        # does not fit the KV pool; vLLM's default refuses to start.
         if parser is not None:
-            parser.set_defaults(max_num_seqs=128)
+            parser.set_defaults(max_num_seqs=128, max_model_len=-1)
 
     @classmethod
     def import_ir_kernels(cls) -> None:

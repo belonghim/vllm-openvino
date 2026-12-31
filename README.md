@@ -22,7 +22,7 @@ podman run -p 8080:8080 -v vllm-hf:/tmp/hf_home \
   quay.io/joopark/vllm-openvino --model OpenVINO/Qwen3-1.7B-int4-ov --port=8080
 ```
 
-`--model` takes a Hugging Face repository with an OpenVINO IR ([OpenVINO's](https://huggingface.co/OpenVINO) are ready to use) or a local directory. Add `--max-model-len` (e.g. `4096`) for models with a long context: Qwen3.5's default of 262144 tokens does not fit the KV pool of a 16 GiB container and the server refuses to start. The volume keeps downloads across containers; set `HF_TOKEN` for gated repositories. Original checkpoints such as `Qwen/Qwen3-1.7B` are rejected before their weights are downloaded.
+`--model` takes a Hugging Face repository with an OpenVINO IR ([OpenVINO's](https://huggingface.co/OpenVINO) are ready to use) or a local directory. A context length that does not fit the memory is shortened to what does (Qwen3.5-4B in 16 GiB: 262144 -> 46k tokens; vLLM itself refuses to start), so `--max-model-len` is only needed to set it yourself. The volume keeps downloads across containers; set `HF_TOKEN` for gated repositories. Original checkpoints such as `Qwen/Qwen3-1.7B` are rejected before their weights are downloaded.
 
 To build the image and serve a local directory:
 
@@ -43,15 +43,15 @@ A local directory needs the IR files (`openvino_model.xml` for text models, `ope
 
 #### Fastest setup for Qwen3.5/3.6
 
-The plugin drafts with the MTP head these IRs ship without being asked: 2 tokens up to 4 concurrent requests, 1 up to 8 and none above. It does so on the dense models and when the KV pool has room for it (16 GiB for 4B and 9B at `--max-model-len 4096`); the log says `Drafting with the model's MTP head`, or why not. `VLLM_OPENVINO_AUTO_MTP=0` turns it off, `--speculative-config` replaces it.
+The plugin drafts with the MTP head these IRs ship without being asked: 2 tokens up to 4 concurrent requests, 1 up to 8 and none above. It does so on the dense models and when the KV pool has room for it (16 GiB for 4B and 9B); the log says `Drafting with the model's MTP head`, or why not. `VLLM_OPENVINO_AUTO_MTP=0` turns it off, `--speculative-config` replaces it.
 
 ```bash
 podman run -p 8080:8080 -v vllm-hf:/tmp/hf_home --memory=16g \
   quay.io/joopark/vllm-openvino --model OpenVINO/Qwen3.5-4B-int4-ov --port=8080 \
-  --max-model-len 4096 --max-num-batched-tokens 512
+  --max-num-batched-tokens 512
 ```
 
-On 8 CPUs this takes Qwen3.5-4B-int4 from 10-12 to 16-19 tok/s for a single stream and from 57-71 to 74-82 at 8 concurrent requests; at 16 it costs up to 13%, so turn it off for such loads. `--max-num-batched-tokens 512` keeps running answers moving while others send long prompts (see [Chunked prefill](#chunked-prefill---max-num-batched-tokens)). Gemma-4 E2B and E4B draft with a separate drafter model, see [Compatibility](#compatibility).
+On 8 CPUs this takes Qwen3.5-4B-int4 from 10-12 to 16-19 tok/s for a single stream and from 57-71 to 74-82 at 8 concurrent requests; above 8 it costs 2-5%, and it takes 1.6-1.9 GiB of the KV pool. `--max-num-batched-tokens 512` keeps running answers moving while others send long prompts (see [Chunked prefill](#chunked-prefill---max-num-batched-tokens)). Gemma-4 E2B and E4B draft with a separate drafter model, see [Compatibility](#compatibility).
 
 ### From source
 

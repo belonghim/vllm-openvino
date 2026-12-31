@@ -459,6 +459,14 @@ numerics).
   (openvinotoolkit/openvino#37928; `32` on nightly `2027.0.0.dev20261127`),
   and the worker refuses to start if it is not `32`. 2026.5.0 does not
   report it.
+- `vllm serve` defaults to `--max-model-len -1` here (vLLM: the model's full
+  length): a context that does not fit the KV pool is shortened to it instead
+  of refusing to start. In 16 GiB with MTP, Qwen3.5's 262144 tokens become
+  194k on 0.8B, 46k on 4B and 25k on 9B; Qwen3-1.7B (40960), gemma-4-E2B
+  (131072) and LFM2.5-8B-A1B (128000) keep theirs. Requests ran to the last
+  position on every path and with MTP and n-gram drafts, and a 46k-token
+  prompt on 4B left 12.5 GiB of anonymous memory. The offline `LLM` class is not covered: pass
+  `max_model_len=-1`.
 - `VLLM_OPENVINO_CPU_THREADS_NUM=0` uses the cgroup CPU quota when it is
   tighter than the visible cores and also caps the Torch/OMP pools unless
   `OMP_NUM_THREADS` is set. An explicit value takes precedence. On an
@@ -936,7 +944,14 @@ greedy, 128 tokens, English/code chat prompts, two alternated rounds, tok/s:
 | Qwen3.5-2B, k=2 | 36.7-37.9 | 94-109 | 157-167 | 193-194 |
 | Qwen3.5-2B, k=2 to 4, 1 to 8, then 0 | 37.4-38.0 | 103-105 | 164-173 | 223-231 |
 
-The rest of the gap to no speculation at 16 is the catch-up on Qwen3.5.
+The rest of the gap to no speculation at 16 was mostly the catch-up on
+Qwen3.5: at k=0 decoding requests now hold their hidden states and the MTP
+layer catches up 16 steps at a time (`HOLD_STEPS`). Patched, 192 tokens, two
+alternated rounds of two waves, mean tok/s without MTP / catching up every
+step / held: Qwen3.5-0.8B 388 / 343 / 368 at 16 and 501 / 458 / 474 at 32,
+Qwen3.5-4B 116 / 105 / 112 and 149 / 142 / 145. Three 500-token requests that
+draft again after a phase with 13 in flight accept as before (0.56 against
+0.58 on 0.8B, 0.60 on both on 4B; 0.50 and 0.57 if the positions are skipped).
 On Qwen4 (vLLM 0.36.0rc1, one run) k=2 still beat no drafts at 4 requests
 (17.3 against 15.5 tok/s) and tied at 8, so keep it on there.
 
@@ -945,7 +960,7 @@ On Qwen4 (vLLM 0.36.0rc1, one run) k=2 still beat no drafts at 4 requests
 scheduled requests, 1 up to 8 and none above. Against
 `VLLM_OPENVINO_AUTO_MTP=0`, vLLM 0.36.0, `dev20261229`, 16 GiB, greedy, 128
 tokens, English/Korean/code chat prompts, two alternated rounds on a loaded
-host, tok/s:
+host, before the catch-up was held (above), tok/s:
 
 | off -> on | 1 | 4 | 8 | 16 |
 |---|---|---|---|---|
@@ -956,7 +971,8 @@ host, tok/s:
 
 It stays off on MoE models (small gain above; Qwen4 with it does not start in
 32 GiB) and when the estimated pool is below 2 GiB (half the weights on larger
-models) plus one `--max-model-len` request at 0.12 MiB a token. MTP takes 1.6
+models) plus one `--max-model-len` request (4096 tokens when the length is automatic)
+at 0.12 MiB a token. MTP takes 1.6
 GiB of the pool on 4B and 1.9 on 9B, and without this rule 0.8B in 6 GiB, 2B
 in 8 and 4B in 10, which serve without MTP, did not start. The EngineCore runs
 the hook again after loading, so the decision is stored in the cache config.

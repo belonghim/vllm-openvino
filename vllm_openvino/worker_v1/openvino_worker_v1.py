@@ -621,6 +621,8 @@ class OpenVINOWorkerV1(WorkerBase):
             self.model_config.max_model_len / self.cache_config.block_size)
         if num_device_blocks >= blocks_per_request:
             return
+        if num_device_blocks and self.model_config.original_max_model_len == -1:
+            return  # vLLM shortens the length to the pool.
         from vllm_openvino.utils import format_memory_size  # noqa: PLC0415
         from vllm_openvino.platform import (  # noqa: PLC0415
             APISERVER_OVERHEAD_BYTES, GIB_BYTES, KV_CACHE_MEMORY_MARGIN_BYTES,
@@ -876,7 +878,10 @@ class OpenVINOWorkerV1(WorkerBase):
             ))
 
     def update_max_model_len(self, max_model_len: int) -> None:
+        """--max-model-len -1 was fitted to the KV pool."""
         self.model_config.max_model_len = max_model_len
+        if self.model_runner.drafter is not None:
+            self.model_runner.drafter.max_model_len = max_model_len
 
     def _is_hybrid_pa_model(self) -> bool:
         model = getattr(self.model_runner, 'model', None)
