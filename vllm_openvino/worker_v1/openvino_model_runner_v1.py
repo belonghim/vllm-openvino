@@ -377,6 +377,7 @@ class OpenVINOModelRunnerV1:
                         else SharedKVMtpProposer)
             self.drafter = proposer(self.vllm_config, self.model)
             self.drafter.mrope_rows = self._mrope_rows
+            self.drafter.requests = self.requests
 
     def get_model(self) -> nn.Module:
         return self.model
@@ -1012,8 +1013,8 @@ class OpenVINOModelRunnerV1:
     def _propose_mtp_drafts(self, scheduler_output: SchedulerOutput,
                             step_spans: list) -> None:
         """MTP drafts for requests that can take drafts. Their MTP cache
-        catches up on every step, prefill chunks included; other requests
-        never use it."""
+        catches up on every step with drafts, prefill chunks included; other
+        requests never use it."""
         req_ids = list(self.input_batch.req_ids)
         drafting, spans = [], []
         for req_id, (req_index, past, new_computed, emitted) in zip(
@@ -1028,7 +1029,7 @@ class OpenVINOModelRunnerV1:
                           * self._kv_blocks_per_block
                           + self._kv_block_offsets).ravel().tolist()
             spans.append((req_index, past, new_computed - past,
-                          self._req_token_start[req_id], emitted, blocks))
+                          self._req_token_start[req_id], emitted, blocks, req_id))
         random_rows = {
             self.input_batch.req_id_to_index[req_id] for req_id in drafting
             if req_id not in self.input_batch.greedy_reqs}

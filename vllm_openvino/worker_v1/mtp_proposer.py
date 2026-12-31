@@ -20,6 +20,11 @@ from vllm.config import VllmConfig
 from vllm_openvino.sampler import draw_token
 
 
+# Steps without drafts whose hidden states are held before the MTP layer
+# catches up on them in one infer.
+HOLD_STEPS = 16
+
+
 class MtpProposer:
 
     def __init__(self, vllm_config: VllmConfig, model) -> None:
@@ -37,11 +42,36 @@ class MtpProposer:
         # mrope_rows(batch_row, start, n) -> rows 1-3 for them.
         self._mrope = compiled.input("position_ids").get_partial_shape().rank.get_length() == 2
         self.mrope_rows = None
+        # The runner's live requests; held rows of others are dropped.
+        self.requests: dict = {}
+        # req_id -> (position of the first held row, hidden states)
+        self._held: dict[str, tuple[int, list[np.ndarray]]] = {}
+
+    def _hold(self, catch_up: list[int], spans: list[tuple],
+              hidden: np.ndarray) -> list[int]:
+        """A step without drafts: decoding requests only keep their hidden
+        state. Returns the spans to catch up on now, all of them once a
+        request holds HOLD_STEPS rows."""
+        self._held = {r: h for r, h in self._held.items() if r in self.requests}
+        now = []
+        for i in catch_up:
+            _, past, num_new, row, emitted, _, req_id = spans[i]
+            if num_new != 1 or not emitted:
+                now.append(i)
+                continue
+            start, rows = self._held.get(req_id, (past, []))
+            if start + len(rows) != past:  # preempted and resumed
+                start, rows = past, []
+            rows.append(hidden[row].copy())
+            self._held[req_id] = (start, rows)
+            if len(rows) >= HOLD_STEPS:
+                return catch_up
+        return now
 
     def propose(
         self,
         k: int,
-        spans: list[tuple[int, int, int, int, bool, list[int]]],
+        spans: list[tuple[int, int, int, int, bool, list[int], str]],
         token_ids_cpu: np.ndarray,
         kv_caches: list[tuple[ov.Tensor, ov.Tensor]],
         block_size: int,
@@ -55,33 +85,51 @@ class MtpProposer:
         spans: per drafting request (InputBatch row, positions committed
         before this step, positions committed in this step, row of its first
         token in the main model's output, whether it emitted a token, block
-        ids). Returns the drafts of each span and, for spans whose row is in
+        ids, request id). Returns the drafts of each span and, for spans whose row is in
         random_rows, the distribution each draft was drawn from."""
         drafts: list[list[int]] = [[] for _ in spans]
         draft_probs: list[list[torch.Tensor]] = [[] for _ in spans]
         catch_up = [i for i, span in enumerate(spans) if span[2]]
+        hidden = self.model.last_hidden_states
+        if not k:
+            catch_up = self._hold(catch_up, spans, hidden)
         if not catch_up:
             return drafts, draft_probs
-        hidden = self.model.last_hidden_states
+        # Held rows go first; this step's own may be among them.
+        starts, held = [], []
+        for i in catch_up:
+            past = spans[i][1]
+            start, rows = self._held.pop(spans[i][6], (past, []))
+            if not start <= past <= start + len(rows):
+                start = past
+            starts.append(start)
+            held.append(rows[:past - start])
         kv_cache = kv_caches[-1]  # the MTP layer's follows the main layers'
         # Copied first: the main embeddings may alias the embedding model's
         # output buffer, which the next embedding infer overwrites.
         main_embeds = [
             self.model.last_inputs_embeds[start + 1:start + num_new].copy()
             for _, _, num_new, start, *_ in (spans[i] for i in catch_up)]
-        last_embeds = self._embed([
-            token_ids_cpu[spans[i][0], spans[i][1] + spans[i][2]]
-            for i in catch_up])
-        embeds = []
-        for n, part in enumerate(main_embeds):
-            embeds += [part, last_embeds[n:n + 1]]
+        # Generated tokens: those after held rows and this step's last one.
+        tokens = []
+        for start, i in zip(starts, catch_up):
+            row, past, num_new, *_ = spans[i]
+            tokens += [*token_ids_cpu[row, start + 1:past + 1],
+                       token_ids_cpu[row, past + num_new]]
+        token_embeds = self._embed(tokens)
+        embeds, pos = [], 0
+        for part, rows in zip(main_embeds, held):
+            end = pos + len(rows)
+            embeds += [token_embeds[pos:end], part, token_embeds[end:end + 1]]
+            pos = end + 1
         logits, hidden_rows = self._infer(
-            hidden=np.concatenate([
-                hidden[spans[i][3]:spans[i][3] + spans[i][2]]
-                for i in catch_up]),
+            hidden=np.concatenate([part for i, rows in zip(catch_up, held)
+                                   for part in (*(r[None] for r in rows),
+                                                hidden[spans[i][3]:spans[i][3] + spans[i][2]])]),
             embeds=np.concatenate(embeds),
-            past_lens=[spans[i][1] for i in catch_up],
-            num_new=[spans[i][2] for i in catch_up],
+            past_lens=starts,
+            num_new=[spans[i][1] + spans[i][2] - start
+                     for i, start in zip(catch_up, starts)],
             block_tables=[spans[i][5] for i in catch_up],
             kv_cache=kv_cache,
             batch_rows=[spans[i][0] for i in catch_up],
@@ -217,7 +265,7 @@ class SharedKVMtpProposer(MtpProposer):
     def propose(
         self,
         k: int,
-        spans: list[tuple[int, int, int, int, bool, list[int]]],
+        spans: list[tuple[int, int, int, int, bool, list[int], str]],
         token_ids_cpu: np.ndarray,
         kv_caches: list[tuple[ov.Tensor, ov.Tensor]],
         block_size: int,
@@ -229,7 +277,7 @@ class SharedKVMtpProposer(MtpProposer):
         draft_probs: list[list[torch.Tensor]] = [[] for _ in spans]
         # (span, position of its last token)
         active = [(i, past + num_new)
-                  for i, (_, past, num_new, _, emitted, _) in enumerate(spans)
+                  for i, (_, past, num_new, _, emitted, *_) in enumerate(spans)
                   if emitted]
         if not (k and active):
             return drafts, draft_probs
