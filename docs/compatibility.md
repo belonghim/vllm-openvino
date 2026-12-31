@@ -1779,16 +1779,13 @@ Same host, `--cpus=8 --memory=16g`, same client (chat completions, greedy,
 the first token; c4-c16 are aggregate tok/s over one wave of concurrent
 requests; prefill is a 2.1k-token prompt. Plugin `113e404` on vLLM 0.33.0 and
 OpenVINO 2026.5 nightly; OVMS 2026.4.1 (`--task text_generation`, defaults
-plus `--rest_workers 64`); `vllm/vllm-openai-cpu` 0.33.0
-(`VLLM_CPU_KVCACHE_SPACE=4`, threads bound to 8 CPUs). Two alternating runs
+plus `--rest_workers 64`). Two alternating runs
 each; they agreed within 5%.
 
 | Qwen3-1.7B | decode | c4 | c8 | c16 | c16 TTFT | prefill tok/s | peak memory |
 |---|---|---|---|---|---|---|---|
 | plugin, int4 IR | 22.3 | 78 | 147 | 254 | 0.55 s | 604-641 | 4.8-5.1 GiB |
 | OVMS, same IR | 21.5-22.6 | 83-86 | 151-155 | 146-157 | 7.0-7.4 s | 606-611 | 1.6 GiB |
-| vLLM CPU, w4a16 | 15.1 | 51 | 83 | 115 | 1.2 s | 263 | 9.4 GiB |
-| vLLM CPU, bf16 | 8.0 | 32 | 60 | 112 | 0.7 s | 520 | 11.3 GiB |
 
 | Qwen3.5-2B (hybrid) | decode | c4 | c8 | c16 | c16 TTFT | prefill tok/s | peak memory |
 |---|---|---|---|---|---|---|---|
@@ -1826,12 +1823,52 @@ each; they agreed within 5%.
   hardware threads, 24 here). On OVMS 2026.5.1 Qwen3-1.7B at c16 then went
   from 160-167 to 277 tok/s, against the plugin's 301-308 in the same session.
   `rest_workers` (default: the CPU count) has to be raised as well.
-- vLLM's CPU backend is 1.5x (w4a16) to 2.8x (bf16) slower single-stream and
-  its w4a16 prefill is 2.3x slower; it reserves its KV space up front.
 - Memory: OVMS grows its KV cache on demand (`cache_size 0`); the plugin's
   default pool is sized to the container limit and its pages become resident
   as blocks are used, so its peak reflects the pool touched by the run, not a
-  floor. vLLM CPU's figure includes its 4 GiB KV space.
+  floor.
+
+### vLLM's CPU backend on 0.36.0
+
+What a user without a GPU would otherwise run: `vllm/vllm-openai-cpu:v0.36.0`
+against the image on the same vLLM version (`0.36.0-ov20261229`), each with
+`--cpus=8 --memory=16g` and 4 GiB of KV space, `scripts/genai-bench.py api`,
+at least two alternated rounds on a loaded host (load 12-28). vLLM CPU's threads are
+bound to 8 cores (`VLLM_CPU_OMP_THREADS_BIND=0-7`), which was faster than its
+`auto` (15.3 against 11.8 tok/s). Ready is `podman run` to the first
+`/v1/models` answer, memory is anonymous memory after the run, repeated is the
+TTFT of a question appended to a served 2k-token context:
+
+| Qwen3-1.7B | prefill | decode | c8 | repeated (ms) | ready | memory |
+|---|---|---|---|---|---|---|
+| plugin | 730-782 | 21.3-23.1 | 146-167 | 77-80 | 23 s | 3.7 GiB |
+| plugin, patched | 739-748 | 19.9-21.6 | 149-156 | 73-79 | 23-25 s | 3.7 GiB |
+| plugin, patched, 4-bit lm_head | 734-740 | 24.3-24.8 | 161-182 | 79-87 | 26-28 s | 3.8 GiB |
+| vLLM CPU, w4a16 | 260-264 | 14.9-15.0 | 82 | 583-584 | 95-97 s | 8.8 GiB |
+| vLLM CPU, bf16 | 531-532 | 7.6-8.0 | 58-63 | 316-345 | 85-89 s | 10.8 GiB |
+
+| Qwen3.5-4B | prefill | decode | c8 | repeated (ms) | ready | memory |
+|---|---|---|---|---|---|---|
+| plugin | 97 | 9.9-10.2 | 49-50 | 2353-2382 | 47-50 s | 6.2 GiB |
+| plugin, patched | 266-274 | 10.8-11.5 | 70-75 | 864-929 | 35-36 s | 6.2 GiB |
+| plugin, patched, 4-bit lm_head, MTP k=2 | 248-257 | 18.9-19.7 | 80 | 952-987 | 48 s | 8.0 GiB |
+| vLLM CPU, w4a16 | 129-130 | 5.3 | 29-32 | 2828-2850 | 116-120 s | 13.3 GiB |
+
+| Qwen3.5-0.8B | prefill | decode | c8 | repeated (ms) | ready | memory |
+|---|---|---|---|---|---|---|
+| plugin | 294-307 | 38.2-40.1 | 150-157 | 715-810 | 30-31 s | 3.4 GiB |
+| plugin, patched | 1296-1329 | 42.2-45.5 | 233-255 | 184-203 | 25-26 s | 3.4 GiB |
+| vLLM CPU, bf16 | 1137-1139 | 15.7-16.0 | 100-104 | 349-351 | 83-88 s | 9.6 GiB |
+
+- **The stock image prefills Qwen3.5 slower than vLLM CPU**: 0.75x on 4B and
+  0.27x on 0.8B, whose repeated contexts are slower too. The patched one is
+  2.1x and 1.1-1.2x faster.
+- On vLLM CPU 0.36.0 a one-token prompt alone in its step stops the engine on
+  Qwen3.5 (`causal_conv1d_fwd_cpu: expect x to be transposed`; vLLM #79077,
+  open). Benchmarks have to start with a longer prompt.
+- Keeping vLLM CPU's compile cache (`/root/.cache/vllm`) brings its restart to
+  81-82 s (Qwen3-1.7B).
+- Not covered: AMX hosts, where vLLM CPU has its own kernels.
 
 ### Comparison with llama.cpp
 
