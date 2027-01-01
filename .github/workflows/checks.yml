@@ -1,0 +1,43 @@
+# The checks that need no model, inside the published image: on every push
+# against the vLLM it ships, and weekly against vLLM's main, so an upstream
+# change that breaks the plugin shows up before the release. Everything else
+# needs the IRs: scripts/smoke-test.sh.
+name: checks
+on:
+  push:
+    branches: [main]
+    paths: ["vllm_openvino/**", "scripts/check-*.py", ".github/workflows/checks.yml"]
+  pull_request:
+  schedule:
+    - cron: "0 3 * * 1"
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        vllm: ${{ fromJSON((github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '["image", "main"]' || '["image"]') }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Check
+        run: |
+          cat > "$RUNNER_TEMP/run.sh" <<'EOF'
+          set -e
+          if [ "$1" = main ]; then
+            index=https://wheels.vllm.ai/nightly/vllm/
+            wheel=$(curl -sSf "$index" | grep -o 'href="[^"]*x86_64.whl"' | cut -d'"' -f2)
+            pip install -q --no-deps --force-reinstall "$index$wheel"
+            # Informational: what main wants newer than the image has.
+            pip check | grep '^vllm .* has requirement' || true
+          fi
+          pip list 2>/dev/null | grep -iE '^(vllm|openvino|torch|transformers) '
+          python -m compileall -q vllm_openvino
+          python scripts/check-vllm-imports.py
+          python scripts/check-logic.py
+          EOF
+          docker run --rm -v "$PWD:/w" -v "$RUNNER_TEMP/run.sh:/run.sh:ro" -w /w -e PYTHONPATH=/w \
+            --entrypoint bash quay.io/joopark/vllm-openvino:stock /run.sh ${{ matrix.vllm }}

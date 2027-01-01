@@ -2,11 +2,13 @@
 # smoke-test.sh — Regression smoke test
 # Checks the pure runner logic and the vLLM symbols the plugin imports, then
 # runs every serving path (PagedAttention, Hybrid-PA) with 5 fixed greedy
-# questions and a concurrent burst, tracking tok/s and a hash of the output
-# and of output-token logprobs.
-# Compares against ./scripts/smoke-test-baseline.json if present: a tok/s drop
-# fails, a changed output hash is reported for review (expected after an
-# OpenVINO, vLLM or IR change; otherwise a correctness regression).
+# questions, an image on models with a vision IR and a concurrent burst,
+# tracking tok/s and hashes of the output, output-token logprobs and the image
+# answer.
+# Fails against ./scripts/smoke-test-baseline.json if present when tok/s drops
+# or a hash changes. Changed hashes are expected after an OpenVINO, vLLM or IR
+# change (read the output, then --update-baseline); otherwise they are a
+# correctness regression.
 
 set -uo pipefail
 
@@ -18,7 +20,7 @@ done
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 RESULTS_FILE="$SCRIPT_DIR/smoke-test-results.json"
-BASELINE_FILE="$SCRIPT_DIR/smoke-test-baseline.json"
+BASELINE_FILE="${BASELINE_FILE:-$SCRIPT_DIR/smoke-test-baseline.json}"
 REGRESSION_THRESHOLD_PCT=10
 
 API_URL="http://127.0.0.1:8080"
@@ -188,19 +190,30 @@ print(text[:160] + ('...' if len(text) > 160 else ''))
   fi
   echo "  Logprobs: OK"
 
+  local image_sha=""
+  if [[ "$opts" != *--language-model-only* ]] \
+      && compgen -G "$model_dir/openvino_vision_embeddings*.xml" >/dev/null; then
+    if ! image_sha=$(run_image_check); then
+      echo "  FAIL: image check"
+      cleanup_container
+      return 1
+    fi
+    echo "  Image: OK"
+  fi
+
   local avg_tps
   avg_tps=$(python3 -c "print(f'{$total_tokens / ($total_ms/1000.0):.2f}')" 2>/dev/null || echo "0.00")
   echo "  Avg: ${avg_tps} tok/s (total ${total_ms}ms, ${total_tokens} tokens)"
 
   local output_sha
   output_sha=$(printf '%s' "$outputs" | sha256sum | cut -c1-16)
-  echo "  Output sha: $output_sha  Logprobs sha: $logprobs_sha"
+  echo "  Output sha: $output_sha  Logprobs sha: $logprobs_sha${image_sha:+  Image sha: $image_sha}"
 
   cleanup_container
 
-  python3 - "$label" "$total_ms" "$total_tokens" "$avg_tps" "$output_sha" "$logprobs_sha" <<'PYEOF'
+  python3 - "$label" "$total_ms" "$total_tokens" "$avg_tps" "$output_sha" "$logprobs_sha" "$image_sha" <<'PYEOF'
 import json, os, sys
-model_name, total_ms, total_tokens, avg_tps, output_sha, logprobs_sha = sys.argv[1:7]
+model_name, total_ms, total_tokens, avg_tps, output_sha, logprobs_sha, image_sha = sys.argv[1:8]
 results_file = os.environ["RESULTS_FILE"]
 git_sha = os.environ.get("GIT_SHA", "unknown")
 existing = {}
@@ -218,6 +231,8 @@ existing[model_name] = {
     "output_sha": output_sha,
     "logprobs_sha": logprobs_sha,
 }
+if image_sha:
+    existing[model_name]["image_sha"] = image_sha
 with open(results_file, "w") as f:
     json.dump(existing, f, indent=2)
 PYEOF
@@ -288,6 +303,37 @@ print(hashlib.sha256(json.dumps(digest).encode()).hexdigest()[:16])
 PYEOF
 }
 
+# One image request, longer than a prefill chunk on Qwen3.5: the answer must
+# name the stripes in order. Prints a hash of its tokens and logprobs.
+run_image_check() {
+  python3 - "$API_URL" <<'PYEOF'
+import base64, hashlib, json, struct, sys, urllib.request, zlib
+side, colors = 896, [(220, 20, 20), (20, 170, 20), (20, 20, 220)]
+row = b"\0" + b"".join(bytes(colors[x * 3 // side]) for x in range(side))
+def chunk(tag, data):
+    return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data))
+png = (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", side, side, 8, 2, 0, 0, 0))
+       + chunk(b"IDAT", zlib.compress(row * side)) + chunk(b"IEND", b""))
+body = {"model": "/models", "max_tokens": 64, "temperature": 0, "logprobs": True,
+        "chat_template_kwargs": {"enable_thinking": False},
+        "messages": [{"role": "user", "content": [
+            {"type": "image_url", "image_url": {
+                "url": "data:image/png;base64," + base64.b64encode(png).decode()}},
+            {"type": "text", "text": "Name the colors of the three stripes from left to right."}]}]}
+req = urllib.request.Request(sys.argv[1] + "/v1/chat/completions", json.dumps(body).encode(),
+                             {"Content-Type": "application/json"})
+with urllib.request.urlopen(req, timeout=600) as r:
+    choice = json.load(r)["choices"][0]
+text = choice["message"]["content"] or ""
+found = [text.lower().find(c) for c in ("red", "green", "blue")]
+if -1 in found or found != sorted(found):
+    print(f"  image: unexpected answer {text!r}", file=sys.stderr)
+    sys.exit(1)
+digest = [(t["token"], round(t["logprob"], 3)) for t in choice["logprobs"]["content"]]
+print(hashlib.sha256(json.dumps(digest).encode()).hexdigest()[:16])
+PYEOF
+}
+
 # Pure runner logic and the vLLM symbols the plugin imports, inside the image.
 run_static_checks() {
   echo ""
@@ -354,8 +400,9 @@ PYEOF
 
 # Hybrid-PA waves next to drafts: two identical prompts in one step make the
 # second hit blocks the first fills in that step (split into waves) while an
-# MTP request drafts; this once crashed the engine with an IndexError. No
-# --speculative-config: the platform turns MTP on by itself.
+# MTP request drafts; this once crashed the engine with an IndexError. Runs on
+# the platform's defaults: MTP turned on by itself, and a context (262144
+# tokens in the IR) shortened to what the KV pool holds.
 run_spec_prefix_check() {
   local model_dir="$MODEL_BASE/Qwen3.5-0.8B-int4-ov"
   [[ -d "$model_dir" ]] || { echo "  SKIP: model dir not found: $model_dir"; return 0; }
@@ -367,7 +414,7 @@ run_spec_prefix_check() {
     -v "$PROJECT_ROOT/vllm_openvino:/opt/app-root/vllm_openvino:Z" \
     -v "$model_dir:/models:Z" \
     "${SMOKE_ENV_ARGS[@]}" \
-    "$IMAGE" --port=8080 --model /models --max-model-len 4096 >/dev/null
+    "$IMAGE" --port=8080 --model /models >/dev/null
   wait_ready || return 1
   python3 - "$API_URL" <<'PYEOF'
 import concurrent.futures as cf, json, re, sys, time, urllib.request
@@ -381,6 +428,8 @@ def metric(name):
     text = urllib.request.urlopen(url + "/metrics").read().decode()
     m = re.search(rf"^{name}\{{[^}}]*\}} (\S+)", text, re.M)
     return float(m.group(1)) if m else 0.0
+with urllib.request.urlopen(url + "/v1/models") as r:
+    length = json.load(r)["data"][0]["max_model_len"]
 results = []
 try:
     with cf.ThreadPoolExecutor(3) as ex:
@@ -397,8 +446,9 @@ except Exception as e:
     sys.exit(1)
 drafts = metric("vllm:spec_decode_num_draft_tokens_total")
 hits = metric("vllm:prefix_cache_hits_total")
-print(f"  completion_tokens={results} drafts={drafts:.0f} prefix_hit_tokens={hits:.0f}")
-sys.exit(0 if results == [16, 16, 300] * 3 and drafts > 0 and hits > 0 else 1)
+print(f"  completion_tokens={results} drafts={drafts:.0f} prefix_hit_tokens={hits:.0f} max_model_len={length}")
+sys.exit(0 if results == [16, 16, 300] * 3 and drafts > 0 and hits > 0
+         and 4096 < length < 262144 else 1)
 PYEOF
   local rc=$?
   if podman logs "$CONTAINER_NAME" 2>&1 | grep -q Traceback; then
@@ -483,20 +533,17 @@ for model, new_data in new.items():
         regressed = True
     elif pct > threshold:
         status = 'IMPROVED'
-    base_out = base[model].get('output_sha')
-    if base_out and base_out != new_data.get('output_sha'):
-        status += ', OUTPUT CHANGED'
-        changed.append(model)
-    base_lp = base[model].get('logprobs_sha')
-    if base_lp and base_lp != new_data.get('logprobs_sha'):
-        status += ', LOGPROBS CHANGED'
-        if model not in changed:
-            changed.append(model)
+    for kind in ('output', 'logprobs', 'image'):
+        old = base[model].get(f'{kind}_sha')
+        if old and old != new_data.get(f'{kind}_sha'):
+            status += f', {kind.upper()} CHANGED'
+            if model not in changed:
+                changed.append(model)
     print(f'  {model}: {base_tps:.2f} -> {new_tps:.2f} tok/s ({pct:+.1f}%) [{status}]')
 if changed:
-    print(f'REVIEW: greedy output or logprobs changed for {len(changed)} model(s); expected '
-          'only after an OpenVINO, vLLM or IR change.')
-sys.exit(1 if regressed else 0)
+    print(f'REVIEW: output changed for {len(changed)} model(s). Expected only after an OpenVINO, '
+          'vLLM or IR change: then read the text and run --update-baseline.')
+sys.exit(1 if regressed or changed else 0)
 PYEOF
     local rc=$?
     if (( rc != 0 )); then

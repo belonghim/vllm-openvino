@@ -5,7 +5,9 @@ the supported vLLM version changes.
 
 ## Before Upgrading
 
-Catch breaking upstream changes before the release: when a PR that touches the
+Catch breaking upstream changes before the release. CI
+(`.github/workflows/checks.yml`) runs the model-free checks against vLLM's main
+every Monday; when a PR that touches the
 interfaces below is merged, build an image from that commit's wheel (listed at
 `https://wheels.vllm.ai/<commit>/vllm/`, which links to the wheel one level
 up; wheels appear about an hour after the merge) and run
@@ -162,14 +164,17 @@ patched image is untested on AMX, for lack of a host, and the README sends
 AMX users to `:stock`. AVX2 passed emulated: run the
 smoke test on both images with
 `SMOKE_ENV="OV_CPU_MAX_ISA=AVX2 ONEDNN_MAX_CPU_ISA=AVX2"` and compare their
-hashes with each other, not with the baseline.
+hashes with each other, not with the baseline (both runs exit 1 on it).
 
-```bash
-R=quay.io/joopark/vllm-openvino
-podman tag <stock image> $R:<vllm>-ov<date> $R:stock
-podman tag localhost/vllm-openvino:cpu-patched $R:<vllm>-ov<date>-patched $R:patched $R:latest
-for t in <vllm>-ov<date> stock <vllm>-ov<date>-patched patched latest; do podman push $R:$t; done
-```
+`scripts/release.sh` builds both images from a pushed HEAD, runs the smoke
+tests and publishes every tag. It decides the scope from what changed since
+the published `:latest`: after plugin-only changes the stock image runs only the
+two Qwen3.5 configurations, otherwise both run the full list and Qwen4. The
+version tags are pushed once and keep the first image of their versions, to
+roll back to. If a check fails for a reason you have judged harmless (a
+throughput drop on a loaded host), `scripts/release.sh --publish` publishes the
+images it built. After an `OPENVINO_SPEC` bump run the `--base` check above
+before releasing.
 
 ## Validation
 
@@ -190,9 +195,10 @@ for t in <vllm>-ov<date> stock <vllm>-ov<date>-patched patched latest; do podman
    MTP drafts, PagedAttention with the Gemma-4 drafter (needs
    `gemma-4-E2B-it-assistant-ov`, exported as in the README, next to the
    models), and the MoE model LFM2.5-8B-A1B) and checks greedy sequential throughput, an output hash and an
-   output-token logprobs hash against the baseline, a concurrent burst, and
-   a concurrent batch mixing logprob and plain requests. `OUTPUT CHANGED` or
-   `LOGPROBS CHANGED` is expected after an OpenVINO, vLLM or IR change or an intended precision
+   output-token logprobs hash against the baseline, an image answer on models
+   with a vision IR, a concurrent burst, and
+   a concurrent batch mixing logprob and plain requests. `OUTPUT CHANGED`,
+   `LOGPROBS CHANGED` or `IMAGE CHANGED` fails the run. It is expected after an OpenVINO, vLLM or IR change or an intended precision
    default change (review
    the text, then `--update-baseline`); with none of those it is a
    correctness regression. The hashes belong to the host that recorded the
@@ -202,14 +208,15 @@ for t in <vllm>-ov<date> stock <vllm>-ov<date>-patched patched latest; do podman
    there before judging a change.
    It then forces preemption with a small pool and checks
    that every resumed request completes, and runs a same-step prefix hit next
-   to MTP drafts on Hybrid-PA. Set `IMAGE=<candidate-image>` to run
+   to MTP drafts on Hybrid-PA with the platform's defaults (MTP and the
+   automatic context length). Set `IMAGE=<candidate-image>` to run
    it against an image built for the new version. Throughput moves with host
    load; compare against the previous commit on the same host before calling
    a drop a regression. The baseline's tok/s were recorded with the host's
    other VMs running, its usual state; with them idle the same code is
    20-28% faster and reports `IMPROVED`.
-7. Repeat it with `SMOKE_ENV=VLLM_USE_RUST_FRONTEND=1`, and send an image
-   request (Qwen3.5, Gemma-4) and a `prompt_logprobs` request under it. The
+7. Repeat it with `SMOKE_ENV=VLLM_USE_RUST_FRONTEND=1`, and send a
+   `prompt_logprobs` request under it. The
    Rust frontend has its own tokenizer, chat templates and multimodal specs
    and does not call `Platform.validate_request`, so record what changed in
    `compatibility.md` (Known Limitations). From vLLM main `611d47bf6`
