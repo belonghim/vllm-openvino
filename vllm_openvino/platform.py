@@ -270,8 +270,10 @@ class OpenVinoPlatform(Platform):
         # Hybrid-PA reserves conv/SSM state for every request slot.
         # -1 ("auto") shortens a model's context when a request of that length
         # does not fit the KV pool; vLLM's default refuses to start.
+        # Running answers wait for a whole prefill chunk: 2-8 s at vLLM's 2048.
         if parser is not None:
-            parser.set_defaults(max_num_seqs=128, max_model_len=-1)
+            parser.set_defaults(max_num_seqs=128, max_model_len=-1,
+                                max_num_batched_tokens=512)
 
     @classmethod
     def import_ir_kernels(cls) -> None:

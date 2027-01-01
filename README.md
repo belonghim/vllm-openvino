@@ -22,7 +22,7 @@ podman run -p 8080:8080 -v vllm-hf:/tmp/hf_home \
   quay.io/joopark/vllm-openvino --model OpenVINO/Qwen3-1.7B-int4-ov --port=8080
 ```
 
-`--model` takes a Hugging Face repository with an OpenVINO IR ([OpenVINO's](https://huggingface.co/OpenVINO) are ready to use) or a local directory. A context length that does not fit the memory is shortened to what does (Qwen3.5-4B in 16 GiB: 262144 -> 46k tokens; vLLM itself refuses to start), so `--max-model-len` is only needed to set it yourself. The volume keeps downloads across containers; set `HF_TOKEN` for gated repositories. Original checkpoints such as `Qwen/Qwen3-1.7B` are rejected before their weights are downloaded.
+`--model` takes a Hugging Face repository with an OpenVINO IR ([OpenVINO's](https://huggingface.co/OpenVINO) are ready to use) or a local directory. A context length that does not fit the memory is shortened to what does (Qwen3.5-4B in 16 GiB: 262144 -> 53k tokens; vLLM itself refuses to start), so `--max-model-len` is only needed to set it yourself. The volume keeps downloads across containers; set `HF_TOKEN` for gated repositories. Original checkpoints such as `Qwen/Qwen3-1.7B` are rejected before their weights are downloaded.
 
 To build the image and serve a local directory:
 
@@ -47,11 +47,10 @@ The plugin drafts with the MTP head these IRs ship without being asked: 2 tokens
 
 ```bash
 podman run -p 8080:8080 -v vllm-hf:/tmp/hf_home --memory=16g \
-  quay.io/joopark/vllm-openvino --model OpenVINO/Qwen3.5-4B-int4-ov --port=8080 \
-  --max-num-batched-tokens 512
+  quay.io/joopark/vllm-openvino --model OpenVINO/Qwen3.5-4B-int4-ov --port=8080
 ```
 
-On 8 CPUs this takes Qwen3.5-4B-int4 from 10-12 to 16-19 tok/s for a single stream and from 57-71 to 74-82 at 8 concurrent requests; above 8 it costs 2-5%, and it takes 1.6-1.9 GiB of the KV pool. `--max-num-batched-tokens 512` keeps running answers moving while others send long prompts (see [Chunked prefill](#chunked-prefill---max-num-batched-tokens)). Gemma-4 E2B and E4B draft with a separate drafter model, see [Compatibility](#compatibility).
+On 8 CPUs this takes Qwen3.5-4B-int4 from 10-12 to 16-19 tok/s for a single stream and from 57-71 to 74-82 at 8 concurrent requests; above 8 it costs 2-5%, and it takes 1.6-1.9 GiB of the KV pool. Gemma-4 E2B and E4B draft with a separate drafter model, see [Compatibility](#compatibility).
 
 ### From source
 
@@ -100,7 +99,7 @@ Measured on a Ryzen 9 7900 (no AMX) with an 8-CPU quota and int4 IRs; details in
 
 The KV pool is one fixed mapping whose pages become resident as blocks are used, so RSS climbs toward `baseline + pool` and plateaus; size the container for the sum. Prefix caching (on by default) retains freed blocks, so unique prompts eventually touch the whole pool.
 
-With `VLLM_OPENVINO_KVCACHE_SPACE=0` the pool fills the memory ceiling (cgroup limit, else MemAvailable) minus the EngineCore's anonymous RSS after a full-size warmup, the APIServer (1.5 GiB text, 2.75 GiB vision) and 2.2 GiB headroom. Memory-mapped weights are not counted because the kernel can reclaim them without slowing decode. The CPU plugin still copies most weights into anonymous memory when it compiles, so the baseline is close to the weight size. Measured baselines (`max-model-len 4096`, default `--max-num-batched-tokens`, swap off):
+With `VLLM_OPENVINO_KVCACHE_SPACE=0` the pool fills the memory ceiling (cgroup limit, else MemAvailable) minus the EngineCore's anonymous RSS after a full-size warmup, the APIServer (1.5 GiB text, 2.75 GiB vision) and 2.2 GiB headroom. Memory-mapped weights are not counted because the kernel can reclaim them without slowing decode. The CPU plugin still copies most weights into anonymous memory when it compiles, so the baseline is close to the weight size. Measured baselines (`--max-model-len 4096 --max-num-batched-tokens 2048`, swap off; the default of 512 takes less):
 
 | Model | Weights | EngineCore anon RSS | APIServer |
 |---|---|---|---|
@@ -122,25 +121,25 @@ In containers the plugin detects the cgroup CPU quota and caps OpenVINO and Torc
 
 ### Chunked prefill (`--max-num-batched-tokens`)
 
-The default 2048-token chunk takes about 3 s on CPU, and every running decode stalls for it. Qwen3-1.7B, 4 decodes running while 4 ~2.7k-token prompts arrive:
+Every running decode stalls while a prefill chunk runs, and vLLM's default of 2048 tokens takes about 3 s on CPU, so the plugin defaults to 512. Qwen3-1.7B, 4 decodes running while 4 ~2.7k-token prompts arrive:
 
 | `--max-num-batched-tokens` | decode ITL p99 | prefill TTFT mean | total wall |
 |---|---|---|---|
-| 2048 (default) | ~3.3 s | ~17.5 s | ~33 s |
+| 2048 (vLLM's default) | ~3.3 s | ~17.5 s | ~33 s |
 | 1024 | ~1.75 s | ~16 s | ~33 s |
-| 512 | ~0.9 s | ~15.5 s | ~33 s |
+| 512 (default) | ~0.9 s | ~15.5 s | ~33 s |
 | 256 | ~0.7 s | ~19–21 s | ~36–42 s |
 
 Slower models stall longer. The same load on Qwen3.5 (`:patched`, 2 MTP drafts, two alternated rounds; longest pause of a running answer / mean TTFT of the long prompts / total wall):
 
 | `--max-num-batched-tokens` | Qwen3.5-4B-int4 | Qwen3.5-9B-int4 |
 |---|---|---|
-| 2048 (default) | 7.9-8.1 s / 28 s / 69-70 s | 15.0-15.2 s / 53 s / 122-123 s |
+| 2048 (vLLM's default) | 7.9-8.1 s / 28 s / 69-70 s | 15.0-15.2 s / 53 s / 122-123 s |
 | 1024 | 3.8-4.3 s / 27-28 s / 67-68 s | 7.5-8.2 s / 53-54 s / 118-121 s |
-| 512 | 2.0-2.2 s / 27 s / 68 s | 3.9-4.1 s / 52 s / 120 s |
+| 512 (default) | 2.0-2.2 s / 27 s / 68 s | 3.9-4.1 s / 52 s / 120 s |
 | 256 | 1.1 s / 28 s / 66-67 s | 2.1 s / 53-54 s / 117 s |
 
-Use `512` for interactive or streaming workloads that mix long prompts with running generations. It also leaves more memory for the KV pool (Qwen3.5-9B in 16 GiB: 25k -> 33k tokens). `256` halves the pause again on Qwen3.5 at the same throughput, but loses throughput on Qwen3-1.7B.
+`512` also leaves more memory for the KV pool (Qwen3.5-9B in 16 GiB: 25k -> 33k tokens) and starts faster. Set `2048` for batch jobs on LFM models: 32 requests at once finish 9-10% sooner on LFM2.5-8B-A1B and 5-8% on LFM3 (0-3% on Gemma-4 E2B, Qwen3 and Qwen3.5). `--max-num-seqs` above 512 needs it raised as well. `256` halves the pause again on Qwen3.5 at the same throughput, but loses throughput on Qwen3-1.7B.
 
 ### Sampling
 
@@ -169,7 +168,7 @@ The serving path is chosen from the IR. Both need `ScaledDotProductAttention` (o
 - Gemma 3 and Gemma 4, text and image. For gemma-4-E4B prefer the int4 IR to the int8 one: 1.4x the single-stream speed at the same GSM8K score (279 against 277 of 300), and both run in 16 GiB
 - Qwen3.5/3.6 text and image (Hybrid-PA): for tool calls add `--reasoning-parser qwen3 --tool-call-parser qwen3_coder --enable-auto-tool-choice`. Both fit in 16 GiB; Qwen3.5-4B-int4 runs 1.6x as fast as 9B (23 against 14 tok/s single stream, 93 against 58 at 8 concurrent, `:patched` with 2 MTP drafts) and solved 269 of 300 GSM8K questions against 278
 - LFM2.5 (Hybrid-PA)
-- Qwen4-35B-A3B text and image (Hybrid-PA with sparse attention and n-gram embeddings): serve with `--tokenizer-mode=hf` (vLLM's default for this model wants a native tokenizer the IR does not ship, and chat requests return 400). Needs the image's 2027.0 nightly and runs in 32 GiB (22 GiB anon; the 20.8 GB n-gram table stays memory-mapped and only a few rows are read per step). Matched GenAI's answers on 30 long-context retrieval prompts. MTP k=1: single stream 12.4 -> 14.8 tok/s, 4 concurrent 20.6 -> 23.7. The IR exported from 2026-12-17 on needs 25.4 GiB anon, 27.6 with MTP: to run MTP in 32 GiB add `--max-num-batched-tokens 512`
+- Qwen4-35B-A3B text and image (Hybrid-PA with sparse attention and n-gram embeddings): serve with `--tokenizer-mode=hf` (vLLM's default for this model wants a native tokenizer the IR does not ship, and chat requests return 400). Needs the image's 2027.0 nightly and runs in 32 GiB (22 GiB anon; the 20.8 GB n-gram table stays memory-mapped and only a few rows are read per step). Matched GenAI's answers on 30 long-context retrieval prompts. MTP k=1: single stream 12.4 -> 14.8 tok/s, 4 concurrent 20.6 -> 23.7. The IR exported from 2026-12-17 on runs MTP in 32 GiB at the default `--max-num-batched-tokens 512`, not at 2048
 - LFM3 (Hybrid-PA): needs OpenVINO 2026.5 or newer (the image pins a 2027.0 nightly). It ships `repetition_penalty: 1.1`, which disables n-gram drafts; send `"repetition_penalty": 1.0` to use them
 - MiniCPM5 (PagedAttention; Llama architecture, no model-specific code): serve with `--reasoning-parser qwen3 --tool-call-parser minicpm5 --enable-auto-tool-choice --default-chat-template-kwargs '{"enable_thinking": true}'`. Without an `enable_thinking` default the model may skip `<think>`, and the `qwen3` parser then returns the whole answer, tool calls included, as reasoning
 - Muse-Glimmer-1.5-30B text and image (PagedAttention): serve with `--reasoning-parser muse_glimmer --tool-call-parser muse_glimmer --enable-auto-tool-choice` in 32 GiB. An image takes up to 4096 tokens; cap it with `--mm-processor-kwargs '{"max_image_tokens":1024}'`. A dense 14 GB IR, so slow: 2.3 tok/s decode and 35 tok/s prefill on 8 CPUs, the same as GenAI

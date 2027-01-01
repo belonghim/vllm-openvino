@@ -462,11 +462,33 @@ numerics).
 - `vllm serve` defaults to `--max-model-len -1` here (vLLM: the model's full
   length): a context that does not fit the KV pool is shortened to it instead
   of refusing to start. In 16 GiB with MTP, Qwen3.5's 262144 tokens become
-  194k on 0.8B, 46k on 4B and 25k on 9B; Qwen3-1.7B (40960), gemma-4-E2B
+  202k on 0.8B, 53k on 4B and 33k on 9B; Qwen3-1.7B (40960), gemma-4-E2B
   (131072) and LFM2.5-8B-A1B (128000) keep theirs. Requests ran to the last
-  position on every path and with MTP and n-gram drafts, and a 46k-token
-  prompt on 4B left 12.5 GiB of anonymous memory. The offline `LLM` class is not covered: pass
+  position on every path and with MTP and n-gram drafts, and
+  full-length requests on 4B (53k) and 9B (33k) left 12.8 and 11.3 GiB of
+  anonymous memory. The offline `LLM` class is not covered: pass
   `max_model_len=-1`.
+- `vllm serve` defaults to `--max-num-batched-tokens 512` here (vLLM: 2048).
+  Patched, 8 CPUs, two alternated rounds, 2048 -> 512: longest pause of four
+  running answers while four long prompts arrive, and wall time of 32
+  requests at once (480-640 tokens in, 96 out):
+
+  | | pause | 32 at once | 2k-prompt TTFT |
+  |---|---|---|---|
+  | Qwen3-1.7B | 2.7-2.8 -> 0.8 s | 33-34 -> 34 s | 2.7-2.9 -> 2.7-2.8 s |
+  | Qwen3.5-4B | 8.2-8.5 -> 2.2-2.3 s | 100-105 -> 101-102 s | 8.5-9.3 -> 8.7-8.9 s |
+  | gemma-4-E2B | 4.1 -> 1.2-1.3 s | 47-50 -> 48-50 s | 4.3-4.4 -> 4.2-4.5 s |
+  | LFM3-1.7B | 3.0-3.2 -> 0.8 s | 28-29 -> 30-31 s | 2.0-2.2 -> 2.0 s |
+  | LFM2.5-8B-A1B | 4.0 -> 1.1-1.3 s | 47-48 -> 52-53 s | 3.2 -> 3.6 s |
+
+  It is a CLI default, so vLLM takes it for a user's choice: it no longer
+  raises the value to the largest item of Gemma-4 or to the context length
+  under `--no-enable-chunked-prefill` (which then fails at startup), and
+  `--performance-mode throughput` does not double it. Images larger than a
+  chunk are split over steps. Where image tokens attend to each other
+  (`token_type_ids`), a split image loses the attention across the cut:
+  gemma-4-12B transcribed a six-line image identically at five cut positions,
+  logprobs moved by at most 0.002. The offline `LLM` class keeps vLLM's value.
 - `VLLM_OPENVINO_CPU_THREADS_NUM=0` uses the cgroup CPU quota when it is
   tighter than the visible cores and also caps the Torch/OMP pools unless
   `OMP_NUM_THREADS` is set. An explicit value takes precedence. On an
@@ -1024,8 +1046,8 @@ Greedy output first diverged from the non-speculative run at near-ties
 ("Is"/"is"), as two-token verify steps change the numerics. An image
 request under MTP described the image correctly.
 
-With the 2026-12-17 IR, MTP does not start in 32 GiB at the default
-`--max-num-batched-tokens 2048`: 699 MB are left for the pool and the draft
+With the 2026-12-17 IR, MTP does not start in 32 GiB at
+`--max-num-batched-tokens 2048` (the default is 512): 699 MB are left for the pool and the draft
 state slots take 1 GiB of it. The memory goes to prefill buffers, not
 weights (anonymous GiB, text only):
 
