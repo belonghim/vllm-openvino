@@ -304,7 +304,7 @@ PYEOF
 }
 
 # One image request, longer than a prefill chunk on Qwen3.5: the answer must
-# name the stripes in order. Prints a hash of its tokens and logprobs.
+# name the stripes in order. Prints a hash of its tokens.
 run_image_check() {
   python3 - "$API_URL" <<'PYEOF'
 import base64, hashlib, json, struct, sys, urllib.request, zlib
@@ -329,7 +329,9 @@ found = [text.lower().find(c) for c in ("red", "green", "blue")]
 if -1 in found or found != sorted(found):
     print(f"  image: unexpected answer {text!r}", file=sys.stderr)
     sys.exit(1)
-digest = [(t["token"], round(t["logprob"], 3)) for t in choice["logprobs"]["content"]]
+# Tokens only: the vision encoder rounds differently in the nightly wheel and in
+# our CPU-plugin builds (docs/compatibility.md, Qwen3.5 / Qwen3.6 images).
+digest = [t["token"] for t in choice["logprobs"]["content"]]
 print(hashlib.sha256(json.dumps(digest).encode()).hexdigest()[:16])
 PYEOF
 }

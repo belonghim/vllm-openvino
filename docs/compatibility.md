@@ -6,7 +6,8 @@
 - OpenVINO `>= 2026.4.1`; the image pins nightly `2027.0.0.dev20261229`
   (`16151121f1c`, see OpenVINO Upgrades in `upgrade-checklist.md`). The stock
   wheel, the unpatched control build and the patched CPU plugin give the same
-  smoke-test hashes, Qwen4 included. 2026.5 is the oldest release with the MoE
+  smoke-test hashes, Qwen4 included (image answers: same text, see Qwen3.5 /
+  Qwen3.6 images). 2026.5 is the oldest release with the MoE
   prefill fix (openvinotoolkit/openvino#39086) that reads IRs exported with
   2026.5 (LFM3)
 - Linux x86-64 with AVX2 or newer
@@ -483,6 +484,16 @@ cached images and concurrent requests:
 - The LM's `position_ids [4, n]` carry text positions in row 0 and M-RoPE
   (t, h, w) in rows 1-3, computed by vLLM's `Qwen3VLForConditionalGeneration`;
   decode positions are `index + rope_delta`.
+
+Image answers are not bit-identical between `:stock` and `:patched`. The CPU
+plugin's layer normalization differs in the last bit (2e-6) between the
+nightly wheel (GCC 14.2.1) and a build of the same source with GCC 14.4.1, and
+dynamic quantization in the vision merger amplifies it: a greedy answer kept
+its text with logprobs up to 0.05-0.14 apart. It is the build, not the patches
+(the unpatched control build gives the patched one's embeddings bit for bit),
+and neither is less accurate: in `f32` without dynamic quantization they agree,
+and at the defaults both are equally far from that (1 - cosine 0.007-0.023 and
+0.007-0.021 on three synthetic images). Gemma-4 E2B is identical.
 
 Qwen3.5-4B and 9B (`OpenVINO/Qwen3.5-4B-int4-ov`, `-9B-int4-ov`, 0.36.0
 `:patched` image, `dev20261222`, MTP with 2 drafts to 8 requests, 16 GiB,

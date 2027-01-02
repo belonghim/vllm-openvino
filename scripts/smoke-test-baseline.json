@@ -15,7 +15,7 @@
     "avg_tps": 18.92,
     "output_sha": "c0f7950933a501ed",
     "logprobs_sha": "d434d7b22275fa79",
-    "image_sha": "5b2ee18fb91d5835"
+    "image_sha": "fa0475e70f9044a2"
   },
   "LFM3-1.7B-int4-ov": {
     "total_ms": 51430,
@@ -30,7 +30,7 @@
     "avg_tps": 39.23,
     "output_sha": "4679cbb27f7eadc8",
     "logprobs_sha": "f26b6e89ab136d6c",
-    "image_sha": "2af7dce71294e199"
+    "image_sha": "c112e8770a48a98f"
   },
   "Qwen3.5-0.8B-int4-ov (--no-enable-prefix-caching --speculative-config={\"method\":\"mtp\",\"num_speculative_tokens\":2})": {
     "total_ms": 17898,
@@ -38,7 +38,7 @@
     "avg_tps": 50.79,
     "output_sha": "e1422c6494d90759",
     "logprobs_sha": "cb666300988fc6b6",
-    "image_sha": "457d3e39cc10c37c"
+    "image_sha": "c112e8770a48a98f"
   },
   "Qwen2.5-Coder-0.5B-Instruct-int4-ov": {
     "total_ms": 14062,
@@ -67,7 +67,7 @@
     "avg_tps": 36.47,
     "output_sha": "f3e5bf7e0989d331",
     "logprobs_sha": "c3c18d0d7b37be14",
-    "image_sha": "e5da6e8e2bb41427"
+    "image_sha": "fa0475e70f9044a2"
   },
   "Qwen4-35B-A3B-int4-ov (--language-model-only --tokenizer-mode=hf)": {
     "total_ms": 212440,

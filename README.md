@@ -39,7 +39,7 @@ podman run -d --name vllm-server -p 8080:8080 \
 
 A local directory needs the IR files (`openvino_model.xml` for text models, `openvino_language_model.xml` for multimodal ones) and starts without network access. To serve a repository from the cache without network access, set `HF_HUB_OFFLINE=1`. Mounting `VLLM_OPENVINO_CACHE_DIR` keeps the compiled model across restarts (otherwise every start recompiles, 22 s for a 14 GB IR).
 
-`:latest` (also `:patched`) carries OpenVINO CPU kernels that are still in review upstream: Qwen3.5 prefills 2.8-4.5x faster, and the output is the same on every model tested. It is untested on CPUs with AMX; use `:stock`, the unmodified OpenVINO nightly, there.
+`:latest` (also `:patched`) carries OpenVINO CPU kernels that are still in review upstream: Qwen3.5 prefills 2.8-4.5x faster, and text output is the same on every model tested (Qwen3.5 image answers can differ in rounding). It is untested on CPUs with AMX; use `:stock`, the unmodified OpenVINO nightly, there.
 
 #### Fastest setup for Qwen3.5/3.6
 
