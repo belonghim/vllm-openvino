@@ -41,8 +41,10 @@ DRAFTER_ARGS=()
 
 # "<model dir> [ENV=VALUE | --serve-arg]..."
 MODELS=(
+  # Without drafts, whose row counts round differently; then the default.
+  "Qwen3-1.7B-int4-ov VLLM_OPENVINO_AUTO_NGRAM=0"
   "Qwen3-1.7B-int4-ov"
-  "gemma-4-E2B-it-int4-ov"
+  "gemma-4-E2B-it-int4-ov VLLM_OPENVINO_AUTO_NGRAM=0"
   # Drafter without a KV cache, reading the main model's blocks.
   "gemma-4-E2B-it-int4-ov --speculative-config={\"method\":\"mtp\",\"model\":\"/drafter\",\"num_speculative_tokens\":2}"
   "LFM3-1.7B-int4-ov"
@@ -50,7 +52,7 @@ MODELS=(
   # Hybrid-PA without block checkpoints: per-request state slots, draft slots.
   "Qwen3.5-0.8B-int4-ov --no-enable-prefix-caching --speculative-config={\"method\":\"mtp\",\"num_speculative_tokens\":2}"
   "Qwen2.5-Coder-0.5B-Instruct-int4-ov"
-  "MiniCPM5-1B-int4-ov"
+  "MiniCPM5-1B-int4-ov VLLM_OPENVINO_AUTO_NGRAM=0"
   # MoE: GatherMatmulCompressed, the CPU plugin's expert kernels.
   "LFM2.5-8B-A1B-int4-ov"
 )

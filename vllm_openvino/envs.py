@@ -14,8 +14,9 @@ if TYPE_CHECKING:
     VLLM_OPENVINO_ENABLE_CPU_PINNING: bool | None = None
     VLLM_OPENVINO_DYNAMIC_QUANTIZATION_GROUP_SIZE: int | None = None
     VLLM_OPENVINO_LM_HEAD_INT4: bool = False
-    VLLM_OPENVINO_LA_CACHE_INTERVAL_MULTIPLIER: int = 8
+    VLLM_OPENVINO_LA_CACHE_INTERVAL_MULTIPLIER: int = -1
     VLLM_OPENVINO_AUTO_MTP: bool = True
+    VLLM_OPENVINO_AUTO_NGRAM: bool = True
     VLLM_OPENVINO_MTP_DRAFT_VOCAB: int = 32768
     VLLM_OPENVINO_MTP_DRAFT_CHARS: str = "가-힣"
     VLLM_OPENVINO_CACHE_DIR: str | None = None
@@ -133,18 +134,24 @@ environment_variables: dict[str, Callable[[], Any]] = {
     lambda: _env_bool("VLLM_OPENVINO_LM_HEAD_INT4", "0"),
 
     # Hybrid-PA prefix caching: the scheduler block (and conv/SSM checkpoint
-    # interval) spans this many OpenVINO KV blocks. Default 8 (256 tokens).
-    # 0 = auto, as in OpenVINO GenAI's cache_interval_multiplier:
+    # interval) spans this many OpenVINO KV blocks. Default -1: 8 (256
+    # tokens), fewer where the pool has room (checkpoint_multiplier).
+    # 0 = as OpenVINO GenAI's automatic cache_interval_multiplier:
     # max(8, checkpoint bytes / KV block bytes), so a checkpoint costs about
     # one KV block. Smaller values give finer prefix hits at the cost of more
     # checkpoint memory.
     "VLLM_OPENVINO_LA_CACHE_INTERVAL_MULTIPLIER":
-    lambda: _env_int("VLLM_OPENVINO_LA_CACHE_INTERVAL_MULTIPLIER", "8"),
+    lambda: _env_int("VLLM_OPENVINO_LA_CACHE_INTERVAL_MULTIPLIER", "-1"),
 
     # Draft with the IR's own MTP head when no --speculative-config is given
     # (dense Qwen3.5/3.6). 0 = off.
     "VLLM_OPENVINO_AUTO_MTP":
     lambda: _env_bool("VLLM_OPENVINO_AUTO_MTP", "1"),
+
+    # N-gram drafts on dense PagedAttention models when no
+    # --speculative-config is given. 0 = off.
+    "VLLM_OPENVINO_AUTO_NGRAM":
+    lambda: _env_bool("VLLM_OPENVINO_AUTO_NGRAM", "1"),
 
     # MTP drafting: the draft lm_head keeps only token ids below this value
     # (a sliced copy of the compressed weight), since reading the whole

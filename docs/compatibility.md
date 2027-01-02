@@ -262,7 +262,14 @@ Hits are block-aligned, so a hit restores the state at the last hit block.
 
 - A scheduler block spans `N` 32-token KV blocks and the runner expands each
   block id to its `N` KV block ids. `N` is
-  `VLLM_OPENVINO_LA_CACHE_INTERVAL_MULTIPLIER`, default 8 (256 tokens). `0`
+  `VLLM_OPENVINO_LA_CACHE_INTERVAL_MULTIPLIER`. Unset, it is 2 where a
+  checkpoint is at most 4 KV blocks (LFM) and 4 elsewhere, if the estimated
+  pool then holds 4 requests of `max_model_len`, else 8 (256 tokens), so an
+  automatic context length does not shrink for it (`checkpoint_multiplier`). At
+  8 -> the default, TTFT of a question appended to a served context went 369 ->
+  241 ms on LFM2.5-8B-A1B (pool 899k -> 683k tokens) and 371 -> 170 on
+  Qwen3.5-2B (184k -> 100k), prefill and decode unchanged within 3%; on
+  Qwen3.5-0.8B 2 instead of 4 cost 7-15% of prefill. `0`
   selects GenAI's `max(8, checkpoint bytes / KV block bytes)`: 8 for
   LFM2.5-350M (61 KB checkpoint), 47 (1504 tokens) for Qwen3.5-0.8B
   (10.3 MB). Checkpoints are part of the block page, so a 4 GiB
@@ -668,6 +675,25 @@ tok/s, baseline -> spec; copy-heavy / free-form output):
 | Qwen3.5-2B (Hybrid-PA) | 21 -> 43 / 22 -> 21 | 56 -> 92 / 64 -> 64 | 86 -> 114 / 102 -> 90 | - -> 124 / - |
 | LFM2.5-8B-A1B (Hybrid-PA, MoE) | 23 -> 42 / 25 -> 50 | 44 -> 60 / 49 -> 78 | 56 -> 69 / 66 -> 88 | - |
 
+**On by default** on dense PagedAttention models (`VLLM_OPENVINO_AUTO_NGRAM`,
+no `--speculative-config`): these settings up to 4 scheduled requests, none
+above. Hybrid-PA would pay with state slots and MoE with expert reads. Chat
+requests on Qwen3-1.7B, thinking off, 200 tokens, mean of two alternated
+rounds, tok/s off -> on, greedy / with the model's sampling defaults:
+
+| | 1 | 4 | 8 (drafting, not the default) |
+|---|---|---|---|
+| edit a function | 22 -> 74 / 21 -> 69 | 67 -> 90 / 70 -> 110 | 93 -> 124 / 116 -> 162 |
+| quote a document | 21 -> 25 / 21 -> 26 | 55 -> 56 / 65 -> 69 | 75 -> 81 / 100 -> 99 |
+| Korean text | 23 -> 27 / 22 -> 23 | 90 -> 87 / 82 -> 84 | 166 -> 162 / 149 -> 137 |
+| essay | 23 -> 24 / 23 -> 22 | 90 -> 89 / 87 -> 85 | 157 -> 163 / 153 -> 153 |
+| write code | 23 -> 23 / 22 -> 23 | 90 -> 88 / 82 -> 82 | 166 -> 158 / 154 -> 148 |
+
+Drafts change how many rows a step has, so greedy text can diverge at
+near-ties; in `f32` with an `f16` cache and no dynamic quantization the smoke
+test's output and logprobs hashes are the same with and without them on
+Qwen3-1.7B, Gemma-4 E2B and MiniCPM5-1B. Start-up does not get longer.
+
 LFM2.5-8B-A1B ran with `--generation-config vllm`; its free-form prompt loops
 under greedy decoding without a repetition penalty, so that column is not
 representative. Free-form output is neutral up to 4 concurrent requests and
@@ -1015,6 +1041,8 @@ Per-node profile on the patched plugin (ms per infer):
   average work; openvinotoolkit/openvino#40984 (open, ours, in `PATCHES`)
   interleaves the items: 1094-1119 -> 679-711 ms per 2048-token chunk, 3% of the
   prefill.
+- openvinotoolkit/openvino#41417 (open, a GEMV kernel for `GatedResidual`)
+  changed neither decode nor 8 or 16 concurrent requests here.
 - `GatedResidual` is already two GEMMs near the ceiling; the remaining ideas
   save at most 1% and would change the output.
 - `PERF_COUNT` puts expert time anywhere from 28 to 53 ms between runs on
@@ -1121,9 +1149,10 @@ host that other VMs kept at 75-80% of its usual speed (ms):
 | LFM2.5-8B-A1B-int4 | 357 | 343-347 | - |
 
 Prefix caching is on by default here and off in GenAI's `SchedulerConfig`. With
-it on, dense and LFM2.5 are close and Qwen3.5 stays 13x ahead: GenAI recomputed
-about 740 tokens of the context, the plugin's 256-token checkpoints
-(`VLLM_OPENVINO_LA_CACHE_INTERVAL_MULTIPLIER`) at most 255.
+it on, dense and LFM2.5 are close and Qwen3.5 is far ahead: GenAI recomputed
+about 740 tokens of the context, the plugin at most one checkpoint interval
+(Hybrid-PA above). The plugin's hybrid rows are from 256-token intervals; the
+default now takes 128 on Qwen3.5-0.8B (87-96 ms) and 64 on LFM2.5 (213-247).
 
 ### With the patched CPU plugin
 
@@ -1257,9 +1286,10 @@ TTFT of a question appended to a served 2k-token context:
 - The patched plugin prefills 2.0-2.3x faster than llama.cpp on every model
   (the stock one is slower on Qwen3.5-2B) and leads dense and Qwen3.5 batching. On the MoE model it is ahead at c8 and level
   at c16. Its Qwen3-1.7B c8 was 139-141 on a freshly started server.
-- llama.cpp answers a repeated context sooner on the hybrid models. The plugin
-  restarts at a 256-token state checkpoint; what llama.cpp recomputes was not
-  checked.
+- llama.cpp answers a repeated context sooner on the hybrid models. The table
+  has the plugin restart at a 256-token checkpoint; with the default interval it
+  took 170 ms on Qwen3.5-2B and 241 on LFM2.5-8B-A1B (Hybrid-PA), llama.cpp not
+  re-run.
 - Not covered: output quality of Q4_0 against the int4 IRs, speculative
   decoding on either side, AMX, Qwen3.5 on OVMS (it takes no raw prompts for
   multimodal exports).
@@ -1300,6 +1330,11 @@ their own BF16 over the same text, 66 windows):
   (45 ms), so the loader now leaves 4-bit weights in groups below 64 at
   OpenVINO's 32: prefill 533-537 -> 673-685 tok/s, decode 21.7-21.8 -> 23.7,
   8 concurrent 138-143 -> 164-165. No published IR used here has such groups.
+
+- **An IR of our own is not worth hosting.** Group 64, AWQ + scale estimation,
+  layers all `u4` against the published IR: decode 22.0-23.4 -> 24.0-24.5 tok/s,
+  with the 4-bit lm_head on both 24.8-26.4 -> 25.9-28.1; GSM8K 228 and 234 of
+  300 (228 and 228).
 
 #### 4-bit lm_head
 

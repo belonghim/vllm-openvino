@@ -10,7 +10,7 @@ import numpy as np
 import openvino as ov
 import torch
 
-import vllm_openvino.worker_v1.openvino_worker_v1  # noqa: F401 (must import)
+from vllm_openvino.worker_v1.openvino_worker_v1 import checkpoint_multiplier
 from vllm_openvino.model_executor.model_loader.openvino import requantize_lm_head_int4
 from vllm_openvino.sampler import draw_token
 from vllm_openvino.worker_v1.openvino_model_runner_v1 import (
@@ -277,6 +277,14 @@ def int4_lm_head_error(vocab=5000, hidden=128):
 
 # 16 levels over uniform weights leave 1 / 16 of their RMS, 6.3%.
 check("4-bit lm_head", int4_lm_head_error() < 0.09)
+
+# LFM2.5-8B-A1B and Qwen3.5-0.8B: bytes of a checkpoint and a KV block.
+LFM, QWEN = (221184, 233472), (10321920, 224256)
+check("checkpoint interval follows the pool", [
+    checkpoint_multiplier(*LFM, 7 << 30, 128000 / 32),
+    checkpoint_multiplier(*LFM, 2 << 30, 128000 / 32),
+    checkpoint_multiplier(*QWEN, 9 << 30, 8192 / 32),
+    checkpoint_multiplier(*QWEN, 9 << 30, 262144 / 32)] == [2, 8, 4, 8])
 
 
 print("FAIL: " + ", ".join(failures) if failures else "logic checks passed")

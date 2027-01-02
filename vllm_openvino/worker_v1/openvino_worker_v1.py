@@ -64,6 +64,18 @@ IMAGE_WARMUP_MAX_TOKENS = 2048
 MTP_CACHE_PREFIX = "mtp/"
 
 
+def checkpoint_multiplier(state_bytes: int, kv_block_bytes: int,
+                          pool_bytes: int, blocks_per_request: float) -> int:
+    """KV blocks per conv/SSM checkpoint. A prefix hit recomputes half an
+    interval on average, a shorter one leaves the pool fewer tokens: take it
+    only where 4 full-length requests still fit. 2 is for checkpoints of a few
+    KV blocks (LFM); writing large ones (Qwen3.5) that often slows prefill."""
+    multiplier = 2 if state_bytes <= 4 * kv_block_bytes else 4
+    request_bytes = blocks_per_request * (
+        kv_block_bytes + state_bytes / multiplier)
+    return multiplier if pool_bytes >= 4 * request_bytes else 8
+
+
 class OpenVINOWorkerV1(WorkerBase):
     """A worker class that executes the model on OpenVINO backend.
 
@@ -279,9 +291,15 @@ class OpenVINOWorkerV1(WorkerBase):
         kv_block_bytes = OpenVINOCacheEngine.get_cache_block_size(
             self._kv_cache_dtype(), self.key_cache_config,
             self.value_cache_config) + self._index_block_bytes
-        multiplier = (envs.VLLM_OPENVINO_LA_CACHE_INTERVAL_MULTIPLIER
-                      or max(8, math.ceil(self._la_state_bytes / kv_block_bytes)))
         ov_block_size = self.cache_config.block_size
+        multiplier = envs.VLLM_OPENVINO_LA_CACHE_INTERVAL_MULTIPLIER
+        if multiplier < 0:
+            multiplier = checkpoint_multiplier(
+                self._la_state_bytes, kv_block_bytes,
+                self.cache_config.openvino_kvcache_space_bytes,
+                self.model_config.max_model_len / ov_block_size)
+        elif multiplier == 0:
+            multiplier = max(8, math.ceil(self._la_state_bytes / kv_block_bytes))
         self._kv_blocks_per_block = multiplier
         self.cache_config.block_size = ov_block_size * multiplier
         self.model_runner.configure_la_prefix_cache(

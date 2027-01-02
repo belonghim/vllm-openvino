@@ -13,6 +13,7 @@
 - **vLLM 버전**: 0.36.0
 - **OpenVINO 버전**: >= 2026.4.1 (이미지는 nightly `2027.0.0.dev20261229` 고정)
   - 이미지는 정식 릴리스 대신 OpenVINO nightly를 따라간다. 새 모델 export에 필요한 변환 패스가 릴리스보다 몇 달 먼저 들어오기 때문이다. 다만 항상 빌드 하나를 정확히 고정하고(`Containerfile`의 `OPENVINO_SPEC`), smoke-test를 통과시킨 뒤에만 올린다. 최신 nightly를 그대로 받으면 커밋 없이 OpenVINO가 바뀌어 `OUTPUT CHANGED`가 플러그인 탓인지 OpenVINO 탓인지 가를 수 없다. 절차는 `docs/upgrade-checklist.md`의 OpenVINO Upgrades를 따른다.
+- **참고 업스트림**: 우위를 지키려면 경쟁·참고 프로젝트의 CPU 작업을 함께 본다. 목록과 볼 것은 `docs/upgrade-checklist.md`의 Upstreams to Watch에 있다. 가져올 것은 측정으로 고른다.
 - **플러그인 등록**: `pyproject.toml`의 `[project.entry-points."vllm.platform_plugins"]`
 
 ### 설계 원칙
@@ -51,7 +52,7 @@
 | `worker_v1/openvino_model_runner_v1.py` | ModelRunner — 입력 준비, 추론, 샘플링 |
 | `sampler.py` | CPU 샘플러 — V1 `Sampler` 대체, fast path (`VLLM_OPENVINO_FAST_SAMPLER`) |
 | `worker_v1/input_batch.py` | `InputBatch`, `CachedRequestState` — 요청별 토큰·샘플링 상태 |
-| `worker_v1/ngram_proposer.py` | n-gram drafter |
+| `worker_v1/ngram_proposer.py` | n-gram drafter (dense PA 모델은 기본으로 켜짐) |
 | `worker_v1/mtp_proposer.py` | MTP drafter — Qwen3.5/3.6/4 `openvino_mtp_model.xml`, Gemma-4 assistant IR(`SharedKVMtpProposer`) |
 | `scripts/smoke-test.sh`, `scripts/check-logic.py` | 회귀 게이트(해시·처리량 baseline), 모델 없는 러너 로직 검사 |
 | `scripts/genai-compare.sh`, `scripts/build-cpu-plugin.sh` | GenAI 대비 측정, 패치 CPU 플러그인 이미지 빌드 |
@@ -91,7 +92,7 @@ podman run --replace -d --name vllm-server -p 8080:8080 --cpus=8 --memory=16g \
 | 이미지 푸시, 플러그인 코드만 변경 | `:patched`는 전체 + Qwen4, `:stock`은 Qwen3.5 두 구성 (두 이미지는 CPU 커널만 다르다) |
 | `OPENVINO_SPEC`·`VLLM_SPEC`·`Containerfile`·`pyproject.toml`, CPU 플러그인 패치 추가·변경 | 두 이미지 모두 전체 + Qwen4 |
 
-- 경로별 구성: PA는 `Qwen3-1.7B-int4-ov`(Gemma-4 입력은 `gemma-4-E2B-it-int4-ov`), Hybrid-PA는 `Qwen3.5-0.8B-int4-ov`와 `LFM3-1.7B-int4-ov`, MTP는 Qwen3.5와 `gemma-4-E2B-it-int4-ov`의 MTP 구성, MoE는 `LFM2.5-8B-A1B-int4-ov`, sparse attention·n-gram·Qwen4 MTP는 Qwen4. 구성 문자열은 `scripts/smoke-test.sh`의 `MODELS`에서 그대로 가져온다.
+- 경로별 구성: PA는 `Qwen3-1.7B-int4-ov`의 두 구성(초안 끔, 기본 n-gram; Gemma-4 입력은 `gemma-4-E2B-it-int4-ov`), Hybrid-PA는 `Qwen3.5-0.8B-int4-ov`와 `LFM3-1.7B-int4-ov`, MTP는 Qwen3.5와 `gemma-4-E2B-it-int4-ov`의 MTP 구성, MoE는 `LFM2.5-8B-A1B-int4-ov`, sparse attention·n-gram·Qwen4 MTP는 Qwen4. 구성 문자열은 `scripts/smoke-test.sh`의 `MODELS`에서 그대로 가져온다.
 - `SMOKE_MODELS` 실행은 선점 검사와 draft 옆 prefix hit 검사를 건너뛴다. 그 둘이 걸리는 변경은 러너 공통부로 보고 전체를 돌린다. 정적 검사(`check-logic.py`)는 어느 실행에서나 돈다.
 - 어느 경로에 닿는지 확신이 없으면 전체를 돌린다.
 - 패치 없는 대조 빌드는 패치를 바꿔도 달라지지 않으므로 `OPENVINO_SPEC`마다 한 번만 돌린다.

@@ -238,6 +238,13 @@ AUTO_MTP_SCHEDULE = [(1, 4, 2), (5, 8, 1), (9, 128, 0)]
 AUTO_MTP_BYTES = 2 * GIB_BYTES
 AUTO_MTP_BYTES_PER_TOKEN = GIB_BYTES // 8192
 AUTO_MTP_MIN_TOKENS = 4096
+# N-gram drafts need no memory; above 4 requests wrong ones cost throughput.
+AUTO_NGRAM = dict(
+    method="ngram",
+    num_speculative_tokens=4,
+    prompt_lookup_min=5,
+    prompt_lookup_max=8,
+    num_speculative_tokens_per_batch_size=[(1, 4, 4), (5, 128, 0)])
 
 
 class OpenVinoPlatform(Platform):
@@ -512,13 +519,26 @@ class OpenVinoPlatform(Platform):
                 speculative_config is None and hybrid_pa
                 and _auto_mtp(model_config,
                               cache_config.openvino_kvcache_space_bytes))
+            drafts = None
             if cache_config.openvino_auto_mtp:
+                drafts = dict(
+                    method="mtp",
+                    num_speculative_tokens=2,
+                    num_speculative_tokens_per_batch_size=AUTO_MTP_SCHEDULE)
+            elif (speculative_config is None and traits is not None
+                  and not hybrid_pa and not model_config.is_moe
+                  and envs.VLLM_OPENVINO_AUTO_NGRAM):
+                # Hybrid-PA would pay with state slots, MoE with expert reads.
+                logger.info(
+                    "[OV-PLATFORM] Drafting repeated text from the request "
+                    "itself (n-gram, up to 4 concurrent requests); "
+                    "VLLM_OPENVINO_AUTO_NGRAM=0 turns it off.")
+                drafts = AUTO_NGRAM
+            if drafts:
                 from vllm.config import SpeculativeConfig
 
                 vllm_config.speculative_config = SpeculativeConfig(
-                    method="mtp",
-                    num_speculative_tokens=2,
-                    num_speculative_tokens_per_batch_size=AUTO_MTP_SCHEDULE,
+                    **drafts,
                     target_model_config=model_config,
                     target_parallel_config=parallel_config)
 

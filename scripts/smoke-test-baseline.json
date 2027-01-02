@@ -2,14 +2,14 @@
   "_meta": {
     "git_sha": "e1a9919"
   },
-  "Qwen3-1.7B-int4-ov": {
+  "Qwen3-1.7B-int4-ov (VLLM_OPENVINO_AUTO_NGRAM=0)": {
     "total_ms": 56385,
     "total_tokens": 1280,
     "avg_tps": 22.7,
     "output_sha": "610dbe4a7938449e",
     "logprobs_sha": "166d4207e4b04c76"
   },
-  "gemma-4-E2B-it-int4-ov": {
+  "gemma-4-E2B-it-int4-ov (VLLM_OPENVINO_AUTO_NGRAM=0)": {
     "total_ms": 58771,
     "total_tokens": 1112,
     "avg_tps": 18.92,
@@ -47,7 +47,7 @@
     "output_sha": "ed114ae27b477e4d",
     "logprobs_sha": "db91ef60541748a5"
   },
-  "MiniCPM5-1B-int4-ov": {
+  "MiniCPM5-1B-int4-ov (VLLM_OPENVINO_AUTO_NGRAM=0)": {
     "total_ms": 28816,
     "total_tokens": 1280,
     "avg_tps": 44.42,
@@ -75,5 +75,12 @@
     "avg_tps": 6.03,
     "output_sha": "f98640f2c919b4de",
     "logprobs_sha": "30a5d76b3fd79dde"
+  },
+  "Qwen3-1.7B-int4-ov": {
+    "total_ms": 53315,
+    "total_tokens": 1280,
+    "avg_tps": 24.01,
+    "output_sha": "b4c1998a23928a92",
+    "logprobs_sha": "166d4207e4b04c76"
   }
 }

@@ -179,6 +179,23 @@ not been through all checks. A model without a baseline entry counts as a
 failure. After an `OPENVINO_SPEC` bump run the `--base` check above
 before releasing.
 
+## Upstreams to Watch
+
+Look through these before a release and when choosing what to improve. Take an
+idea only after measuring it here; list searches with
+`gh pr list -R <repo> --state all --search "<terms> sort:updated"`.
+
+| Project | What to look for |
+|---|---|
+| openvinotoolkit/openvino, openvinotoolkit/oneDNN | CPU plugin PRs (`[CPU] in:title`, `brgemm`): candidates for `PATCHES` |
+| openvinotoolkit/openvino.genai | MTP, EAGLE3, DFlash and cache handling, which the plugin follows |
+| vllm-project/vllm | Plugin interfaces; the CPU backend (`[CPU] in:title`), what users would run otherwise |
+| ggml-org/llama.cpp | `ggml-cpu in:title`: the single-stream lead to close. `openvino in:title`: its OpenVINO backend runs GGUF, drafts included, on the same runtime |
+| kvcache-ai/ktransformers, ikawrakow/ik_llama.cpp | CPU kernels for MoE experts |
+| sgl-project/sglang | CPU backend (`[CPU] in:title`) |
+| openvinotoolkit/model_server | Serving defaults and concurrency on the same IRs |
+| huggingface/optimum-intel, openvinotoolkit/nncf | New exports, weight formats and quantization |
+
 ## Validation
 
 1. Run `python3 -m py_compile` on changed Python files.
