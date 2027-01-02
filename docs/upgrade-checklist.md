@@ -171,9 +171,12 @@ tests and publishes every tag. It decides the scope from what changed since
 the published `:latest`: after plugin-only changes the stock image runs only the
 two Qwen3.5 configurations, otherwise both run the full list and Qwen4. The
 version tags are pushed once and keep the first image of their versions, to
-roll back to. If a check fails for a reason you have judged harmless (a
-throughput drop on a loaded host), `scripts/release.sh --publish` publishes the
-images it built. After an `OPENVINO_SPEC` bump run the `--base` check above
+roll back to. The smoke tests run the plugin code inside the images, not the
+worktree's, and all of them run even if one fails. If every failure is one you
+have judged harmless (a throughput drop on a loaded host),
+`scripts/release.sh --publish` publishes those images; it refuses any that have
+not been through all checks. A model without a baseline entry counts as a
+failure. After an `OPENVINO_SPEC` bump run the `--base` check above
 before releasing.
 
 ## Validation
@@ -185,8 +188,8 @@ before releasing.
 5. Compare logs for import errors, signature errors, cache allocation errors,
    and unexpected path selection.
 6. Run `scripts/smoke-test.sh`, scoped by the table in `AGENTS.md` (회귀 테스트
-   범위): the full list for shared runner code, an image push or a version
-   bump, and otherwise only the configurations of the path the change
+   범위): the full list for shared runner code or a version
+   bump (an image push is scoped by `scripts/release.sh`), and otherwise only the configurations of the path the change
    touches, copied from the script's `MODELS` into `SMOKE_MODELS`
    (`;`-separated; this skips the preemption and draft checks). It first runs `check-vllm-imports.py` and
    `check-logic.py` (the runner's model-free logic against brute-force
@@ -225,8 +228,7 @@ before releasing.
    and `VLLM_PLUGINS=openvino`, and check that the `Frontend selection:` log
    line reads `reason=platform-hook: validate_request` and `prompt_logprobs`
    returns 400.
-8. Qwen4-35B-A3B does not fit the default run's 16 GiB. Before an image
-   push, after an OpenVINO or vLLM bump or a CPU-plugin patch, and after a
+8. Qwen4-35B-A3B does not fit the default run's 16 GiB. After an OpenVINO or vLLM bump or a CPU-plugin patch, and after a
    change to the sparse-attention, n-gram or MTP code, run it on its own (about 10 minutes; the baseline has its entry,
    and `--update-baseline` here adds to the baseline instead of replacing
    it). Judge it by the hashes: its tok/s follows how much of the 40 GB of

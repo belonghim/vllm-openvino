@@ -3,8 +3,9 @@
 # publish them.
 #
 #   ./scripts/release.sh            # build, smoke-test, publish
-#   ./scripts/release.sh --publish  # publish the candidates built from HEAD,
-#                                   # after judging a failed check by hand
+#   ./scripts/release.sh --publish  # publish the candidates of a run that
+#                                   # finished its checks, after judging the
+#                                   # failed ones by hand
 #
 # The patched image always gets the full smoke test and Qwen4. So does the
 # stock one when the dependencies or the CPU-plugin patches changed since the
@@ -19,9 +20,14 @@ PATCHED=localhost/vllm-openvino:candidate-patched
 QWEN35='Qwen3.5-0.8B-int4-ov VLLM_OPENVINO_AUTO_MTP=0;Qwen3.5-0.8B-int4-ov --no-enable-prefix-caching --speculative-config={"method":"mtp","num_speculative_tokens":2}'
 QWEN4='Qwen4-35B-A3B-int4-ov --language-model-only --tokenizer-mode=hf'
 
+# What the last finished run checked: candidates().
+CHECKED="${XDG_CACHE_HOME:-$HOME/.cache}/vllm-openvino-release-checked"
+# These would narrow or change the smoke tests below.
+unset SMOKE_MODELS SMOKE_MEMORY SMOKE_ENV
+
 label() { python3 -c 'import json,sys; print((json.load(sys.stdin).get("Labels") or {}).get(sys.argv[1], ""))' "$1"; }
 published() { skopeo inspect "docker://$REPO:$1" 2>/dev/null | label org.opencontainers.image.revision 2>/dev/null || true; }
-built() { podman image inspect "$1" --format '{{index .Labels "org.opencontainers.image.revision"}}' 2>/dev/null || true; }
+candidates() { echo "$REPO $head" $(podman image inspect --format '{{.Id}}' "$STOCK" "$PATCHED"); }
 unchanged() { git diff --quiet "$old" "$head" -- "$@" 2>/dev/null; }
 
 git fetch -q origin
@@ -45,30 +51,41 @@ if [[ "${1:-}" != "--publish" ]]; then
   podman build -q -f Containerfile --label "org.opencontainers.image.revision=$head" -t "$STOCK" . >/dev/null
   IMAGE="$STOCK" TAG="$PATCHED" ./scripts/build-cpu-plugin.sh
 
-  smoke() {
-    echo "== $* (log: $log)"
-    env "$@" ./scripts/smoke-test.sh >"$log" 2>&1 \
-      || { grep -E "FAIL|CHANGED|REGRESSION" "$log"; echo "Not published. After judging this: $0 --publish"; exit 1; }
-    grep -E " -> .*tok/s" "$log"
-  }
+  # Every check runs even after one failed, so that --publish never publishes
+  # an image nothing was run on.
   logs=$(mktemp -d /tmp/vllm-openvino-release.XXXX)
-  log=$logs/patched.log smoke IMAGE="$PATCHED"
-  log=$logs/patched-qwen4.log smoke IMAGE="$PATCHED" SMOKE_MEMORY=32g SMOKE_MODELS="$QWEN4"
+  failed=()
+  smoke() {
+    local name=$1 log=$logs/$1.log rc=0; shift
+    echo "== $name (log: $log)"
+    env SMOKE_IMAGE_CODE=1 "$@" ./scripts/smoke-test.sh >"$log" 2>&1 || rc=$?
+    grep -E " -> .*tok/s|FAIL|SKIP|[Nn]o baseline" "$log" || tail -5 "$log"
+    # smoke-test.sh passes a model without a baseline: nothing was compared.
+    if (( rc != 0 )) || grep -q "[Nn]o baseline" "$log"; then failed+=("$name"); fi
+  }
+  smoke patched IMAGE="$PATCHED"
+  smoke patched-qwen4 IMAGE="$PATCHED" SMOKE_MEMORY=32g SMOKE_MODELS="$QWEN4"
   if $full; then
-    log=$logs/stock.log smoke IMAGE="$STOCK"
-    log=$logs/stock-qwen4.log smoke IMAGE="$STOCK" SMOKE_MEMORY=32g SMOKE_MODELS="$QWEN4"
+    smoke stock IMAGE="$STOCK"
+    smoke stock-qwen4 IMAGE="$STOCK" SMOKE_MEMORY=32g SMOKE_MODELS="$QWEN4"
   else
-    log=$logs/stock.log smoke IMAGE="$STOCK" SMOKE_MODELS="$QWEN35"
+    smoke stock IMAGE="$STOCK" SMOKE_MODELS="$QWEN35"
+  fi
+  candidates >"$CHECKED"
+  if (( ${#failed[@]} )); then
+    echo "Not published, failed: ${failed[*]}. If all of it is harmless: $0 --publish"
+    exit 1
   fi
 fi
 
-for image in "$STOCK" "$PATCHED"; do
-  [[ "$(built "$image")" == "$head" ]] || { echo "$image is not built from $head"; exit 1; }
-done
+[[ "$(candidates)" == "$(cat "$CHECKED" 2>/dev/null)" ]] \
+  || { echo "The candidates of $head have not been through all checks: run $0"; exit 1; }
 # The version tags keep the first image of their versions, to roll back to.
-stock_tags=(stock) patched_tags=(patched latest)
+# :latest goes last: the next run compares HEAD with it.
+stock_tags=(stock) patched_tags=(patched)
 [[ -n "$(published "$version")" ]] || stock_tags+=("$version")
 [[ -n "$(published "$version-patched")" ]] || patched_tags+=("$version-patched")
+patched_tags+=(latest)
 push() {
   local image=$1 tag; shift
   for tag in "$@"; do

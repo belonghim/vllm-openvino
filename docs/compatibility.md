@@ -490,8 +490,9 @@ plugin's layer normalization differs in the last bit (2e-6) between the
 nightly wheel (GCC 14.2.1) and a build of the same source with GCC 14.4.1, and
 dynamic quantization in the vision merger amplifies it: a greedy answer kept
 its text with logprobs up to 0.05-0.14 apart. It is the build, not the patches
-(the unpatched control build gives the patched one's embeddings bit for bit),
-and neither is less accurate: in `f32` without dynamic quantization they agree,
+(the unpatched control build gives the patched one's embeddings bit for bit;
+compiler version and build options were not told apart), and neither measured
+less accurate: in `f32` without dynamic quantization they agree,
 and at the defaults both are equally far from that (1 - cosine 0.007-0.023 and
 0.007-0.021 on three synthetic images). Gemma-4 E2B is identical.
 

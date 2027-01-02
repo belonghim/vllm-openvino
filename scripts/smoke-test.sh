@@ -29,6 +29,10 @@ IMAGE="${IMAGE:-quay.io/joopark/vllm-openvino}"
 # Extra ENV=VALUE pairs for every container, e.g. SMOKE_ENV=VLLM_USE_RUST_FRONTEND=1
 SMOKE_ENV_ARGS=()
 for opt in ${SMOKE_ENV:-}; do SMOKE_ENV_ARGS+=(-e "$opt"); done
+# The worktree's plugin code runs in the image; SMOKE_IMAGE_CODE=1 runs the
+# image's own, as it will be published.
+CODE_ARGS=(-v "$PROJECT_ROOT/vllm_openvino:/opt/app-root/vllm_openvino:Z")
+[[ "${SMOKE_IMAGE_CODE:-}" == 1 ]] && CODE_ARGS=()
 MODEL_BASE="${MODEL_BASE:-$HOME/hf/OpenVINO}"
 # Gemma-4 MTP assistant IR (export command in the README), mounted at /drafter.
 DRAFTER_ARGS=()
@@ -111,7 +115,7 @@ run_model_perf() {
 
   podman run --replace -d --name "$CONTAINER_NAME" \
     -p 8080:8080 --cpus=8 --memory="$SMOKE_MEMORY" \
-    -v "$PROJECT_ROOT/vllm_openvino:/opt/app-root/vllm_openvino:Z" \
+    "${CODE_ARGS[@]}" \
     -v "$model_dir:/models:Z" \
     "${DRAFTER_ARGS[@]}" \
     "${SMOKE_ENV_ARGS[@]}" \
@@ -341,7 +345,7 @@ run_static_checks() {
   echo ""
   echo "=== Static checks ==="
   podman run --rm \
-    -v "$PROJECT_ROOT/vllm_openvino:/opt/app-root/vllm_openvino:Z" \
+    "${CODE_ARGS[@]}" \
     -v "$PROJECT_ROOT/scripts:/opt/app-root/scripts:Z" \
     --entrypoint sh "$IMAGE" -c \
     "python scripts/check-vllm-imports.py && python scripts/check-logic.py" 2>&1 \
@@ -361,7 +365,7 @@ run_preemption_check() {
   cleanup_container
   podman run --replace -d --name "$CONTAINER_NAME" \
     -p 8080:8080 --cpus=8 --memory=16g \
-    -v "$PROJECT_ROOT/vllm_openvino:/opt/app-root/vllm_openvino:Z" \
+    "${CODE_ARGS[@]}" \
     -v "$model_dir:/models:Z" \
     -e VLLM_OPENVINO_KVCACHE_SPACE=0.15 \
     "${SMOKE_ENV_ARGS[@]}" \
@@ -413,7 +417,7 @@ run_spec_prefix_check() {
   cleanup_container
   podman run --replace -d --name "$CONTAINER_NAME" \
     -p 8080:8080 --cpus=8 --memory=16g \
-    -v "$PROJECT_ROOT/vllm_openvino:/opt/app-root/vllm_openvino:Z" \
+    "${CODE_ARGS[@]}" \
     -v "$model_dir:/models:Z" \
     "${SMOKE_ENV_ARGS[@]}" \
     "$IMAGE" --port=8080 --model /models >/dev/null
